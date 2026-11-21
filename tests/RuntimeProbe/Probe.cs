@@ -190,6 +190,7 @@ public sealed partial class Probe : BaseUnityPlugin
             int count = Harmony.GetAllPatchedMethods().Count(m => Harmony.GetPatchInfo(m)?.Owners.Contains("sighsorry.Homestead") == true);
             Check(count > 50, "Harmony installed: " + count + " targets");
             Check(Localization.instance.Localize("$hs_area_save_name") != "$hs_area_save_name", "localization registered");
+            CheckBlueprintPayloadLimits();
             CheckPrefabs();
             CheckContents();
             PriceDraftRestoreChecks.Run(mod, Check);

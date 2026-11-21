@@ -232,29 +232,18 @@ internal static class ZoneBlueprintNetworkPayload
 
     public static bool TryDeserializeBlueprintUpload(byte[] payload, string encoding, out ZoneBlueprintFile blueprint, out string reason)
     {
-        blueprint = null!;
-        if (!TryDecodeBlueprintPayloadToText(payload, encoding, BlueprintConfig.NetworkSettings.MaxUploadBytes, out string blueprintText, out reason))
-        {
-            return false;
-        }
-
-        try
-        {
-            blueprint = ZoneBlueprintFileFormat.Deserialize(blueprintText);
-        }
-        catch (Exception ex)
-        {
-            reason = HomesteadLocalization.Format("hs_blueprint_payload_invalid", ex.Message);
-            return false;
-        }
-
-        return true;
+        return TryDeserializeBlueprint(payload, encoding, BlueprintConfig.NetworkSettings.MaxUploadBytes, out blueprint, out reason);
     }
 
     public static bool TryDeserializeBlueprintPayload(byte[] payload, string encoding, out ZoneBlueprintFile blueprint, out string reason)
     {
+        return TryDeserializeBlueprint(payload, encoding, MaxGeneralBlueprintBytes, out blueprint, out reason);
+    }
+
+    private static bool TryDeserializeBlueprint(byte[] payload, string encoding, int maxOutputBytes, out ZoneBlueprintFile blueprint, out string reason)
+    {
         blueprint = null!;
-        if (!TryDecodeBlueprintPayloadToText(payload, encoding, MaxGeneralBlueprintBytes, out string blueprintText, out reason))
+        if (!TryDecodeBlueprintPayloadToText(payload, encoding, maxOutputBytes, out string blueprintText, out reason))
         {
             return false;
         }
