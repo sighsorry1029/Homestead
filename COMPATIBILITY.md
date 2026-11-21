@@ -1,5 +1,87 @@
 # Valheim 호환성 기록
 
+## 구조 검토와 기능 보존 리팩터링 (2026-11-21)
+
+실제 `main`에서 시작했다. 시작 HEAD는 `be76835`, 기존 CraftFrom 재료 연동·구매
+인계 작업을 보존한 기준 커밋은 `bee33a7`이다. 기존 변경의 Debug 빌드·자동 회귀
+검사·probe 컴파일을 먼저 통과시킨 뒤 구조 개선을 별도 커밋으로 진행했다.
+`diagnostics/`와 과거 생성 보고 `tests/verification-cfc-20261107.json`은 커밋하지 않았다.
+
+### 빌드와 검토 범위
+
+- 제품 솔루션은 .NET Framework 4.8 / AnyCPU의 `Homestead.csproj` 하나다.
+  `HomesteadPlugin : BaseUnityPlugin`이 진입점인 일반 플러그인이며 프리로더 패처가 아니다.
+- 설정 facade의 키·기본값·ServerSync 구분, 샘플 4개·영한 번역 리소스,
+  명시적인 초기화·종료·세션 reset 순서를 유지했다. 선택적 연동은 BepInDependency뿐
+  아니라 런타임 reflection 탐색도 있으므로 직접 참조 유무로 삭제하지 않았다.
+- 기존 컴파일 전용 publicizer는 원본 3개 게임 DLL에서 `obj`의 참조 사본만 만든다.
+  `ILRepack`은 제품 DLL에 고정 `Libs/ServerSync.dll`과 YamlDotNet 16.3.0을 병합한다.
+  이 경로와 기존 비공개 접근 방식은 바꾸지 않았고 새 비공개 게임 접근도 추가하지 않았다.
+- 현재 설치본과 보존된 원본을 대조한 대상은 Windows x64 Valheim **1.0.21**이다.
+  client build 26249040 / assembly SHA256 `9F959C0396EC4240D47FCBE5D0D062C428CC627244506DB5EA567F9D77B2B769`,
+  dedicated build 26266951 / SHA256 `648F3F8ED7B44C3D3CD612ACD782743D9E03AF7E60B7FE72D5827523E95505FD`.
+  전역 INDEX와 1.0.20→1.0.21 가이드의 관련 API·저장/전송 유지 범위만 참고했다.
+- manifest의 기존 BepInEx package `5.4.2360`을 유지했다. 이번 실행에서 실제 로더는
+  **5.4.23.5**였다. 과거 JSON의 5.4.23.6 기록을 현재 실행 증거로 사용하지 않았다.
+- 생성물 `bin/obj/artifacts/ZIP`, 외부 라이브러리 내부, 게임 전체 DLL·리소스,
+  독립 diagnostics 프로젝트는 구조 변경 대상에서 제외했다. 모든 소스 줄·외부 모드
+  조합을 전수 검증한 것은 아니며, 상태 소유권·호출 흐름과 변경 후보를 중심으로 검토했다.
+
+### 구조 판단과 변경
+
+| 영역 | 판단·조치 |
+| --- | --- |
+| 계획/상점 상자 | 책임이 집중돼 있지만 Unity 인스턴스가 preview·예치·확정·파괴 상태를 소유하므로 전면 분리는 보류. 동일한 활동 감지 상태 전이만 공유했다. |
+| escrow·결제·구매 인계 | 적절한 경계. plan/purchase/payout, loaded/unloaded, owner/사용자 권한, frozen/applying 상태는 정책이 달라 유지했다. |
+| RPC·payload·파일 저장 | 전송 인증/queue와 codec의 분리는 유지. 같은 파싱 절차만 공유하고 upload/general 제한은 별도 유지했다. catalog 복제·dirty·backup·원자 저장 책임은 분리하지 않았다. |
+| UI·HUD·배치·카메라 | 객체 소유권과 기능별 수명에 따른 분리가 적절. 큰 core나 작은 adapter의 크기만으로 합치거나 나누지 않았다. |
+| circlet·설정·bootstrap | 기존 partial/facade 경계와 명시적 순서를 유지. 입력 후처리의 실제 중복만 제거했다. |
+
+1. `93ff9d1` — circlet 토글·방향키의 저장→인벤토리 알림→visual→동기화→HUD를
+   같은 `Update`의 한 후처리로 모았다. `5de3868`에서 같은 접근 변경을 두 분기에
+   적용했던 공동 변경 사례가 근거다. 토글 우선·방향키 단락 평가·무입력 동작은 유지한다.
+2. `5392b4f` — blueprint upload/일반 payload의 decode→parse→오류 처리를 private
+   helper 하나로 공유했다. `2c80d5f`의 파서 교체가 두 본문을 함께 바꿨던 사례다.
+   두 기존 public 메서드와 각 용량 제한, encoding·실패 결과는 유지한다.
+3. `1069d82` — 두 상자의 동일한 인벤토리 변화 관찰을 기존 lifecycle 파일에 모았다.
+   인스턴스별 bool/int를 nullable signature 하나로 표현한다. `5b1db77`, `81e1463`,
+   `bee33a7`의 공동 변경이 근거다. 최초 관찰, null inventory, 예외 시 갱신 순서와
+   CraftFrom 성공/rollback 네 reset 지점, 기존 private wrapper와 Touch 호출을 유지한다.
+
+Harmony 대상·순서·반환값·예외 처리, Unity callback, 설정·RPC·저장 형식·권한·결제
+정책은 변경하지 않았다. 작은 forwarding/목록 복사 제거는 단독 실익이 작아 보류했다.
+새 제품 파일·계층·캐시를 추가하지 않았다. 성능 개선량은 측정하지 않았으며 이번
+작업의 실익은 같은 정책의 변경·검토 지점을 줄이는 것이다.
+
+### 검증과 남은 범위
+
+- 기준 및 각 변경의 `dotnet build Homestead.sln -c Debug -p:DeployToGame=true`와
+  ILRepack 병합은 경고/오류 0개다. 자동 회귀 검사와 probe 컴파일을 통과했다.
+- circlet은 실제 Update 본문을 추출한 격리 자동 검사에서 기존 7개 상태와 7개
+  입력 사례를 변경 전후 확인했다. 원본 Unity 입력 장치를 사용한 실행 검사는 아니다.
+- payload 경계와 상자 활동 검사를 변경 전후 원본 Unity/Mono 격리 dedicated에서
+  실행했다. 최종 **124개 PASS, FAIL 0, COMPLETE**이며 실행 로그에 오류가 없었다.
+  이 중 payload 26개는 upload/general·압축/해제 크기·live 설정·encoding·UTF-8을,
+  상자 28개는 실제 plan/purchase prefab·ZDO 시각·reset·null·Touch 예외를 검사한다.
+- 기존 prefab 등록·내용물 보호·loaded/unloaded price draft 검사도 포함된다.
+  근거 보고는 `artifacts/structure-review-20261121/`의 before/after 파일에 보관했다.
+- 최종 Debug DLL과 Steam plugins DLL SHA256 일치:
+  `73BB9B3ABEE28124AB8011AA3A8BE1151ADCD755EE296C049507B7152D56B5D1`.
+  게임 원본 DLL 해시도 그대로다. 모드 버전은 1.3.7을 유지했다.
+- 실제 클라이언트 입력/UI, 2인 Steam/PlayFab 접속·재접속, 전체 선택적 모드 조합과
+  crash/power-loss 내구성은 이번에 실행하지 않았다. 게임 지원 범위 확대·Release·push는 하지 않았다.
+
+### 별도 결함·정책 검토 후보
+
+- `ZoneBuildCameraPatches`의 네 eye-origin 패치는 Prefix에서 바꾼 위치를 Postfix에서
+  복원한다. 원본/다른 패치가 예외를 던질 때 복원이 빠질 가능성은 별도 실패 주입과
+  Finalizer 검토 대상이다. 이번 구조 개선에 예외 처리 변경을 섞지 않았다.
+- `ZoneBlueprintStoreRpcTransport`의 구매 후 로컬 저장 재시도는 메모리 8건 한도이며
+  세션 종료 시 지워진다. 파일 장애가 지속되면 미저장 구매 자료를 잃을 수 있는 기존
+  제한이다. 지속 저장·재접속 복구는 새 저장 정책이 필요하므로 별도 작업으로 남겼다.
+- CraftFrom 정책 Dispose가 source exclusion까지 없애는지 검토했으나, 현재 외부
+  MaterialApi 계약은 프로세스 종료까지 exclusion을 유지하므로 결함으로 판단하지 않았다.
+
 ## Area Save의 선택적 Clan 소유권 허용 (2026-10-11, 1.3.3)
 
 기준 `main` / `8db5097`(1.3.2). 기존 세 enum 이름·값·순서와 기본값
