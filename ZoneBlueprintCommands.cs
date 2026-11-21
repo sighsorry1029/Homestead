@@ -417,12 +417,30 @@ internal static class ZoneBlueprintCommands
         return ZoneBlueprintFileFormat.Serialize(blueprint);
     }
 
-    internal static string SaveBlueprintFromStore(string preferredName, ZoneBlueprintFile blueprint)
+    internal static string SaveBlueprintFromStore(string preferredName, ZoneBlueprintFile blueprint) =>
+        SavePurchaseFile(preferredName, blueprint, "", out _);
+
+    internal static string SavePurchaseFile(string preferredName, ZoneBlueprintFile blueprint, string receipt, out bool alreadySaved)
     {
-        string name = GetUniqueBlueprintName(preferredName);
+        alreadySaved = false;
+        string baseName = SanitizePathSegment(string.IsNullOrWhiteSpace(preferredName) ? "store_blueprint" : preferredName.Trim());
+        if (receipt.Length != 0)
+        {
+            if (!Guid.TryParseExact(receipt, "N", out _)) throw new InvalidDataException("Invalid purchase receipt.");
+            string directory = GetWorldBlueprintDirectory();
+            Directory.CreateDirectory(directory);
+            // A lost acknowledgement can replay after restart, including after a lower numbered name became free.
+            foreach (string candidate in Directory.EnumerateFiles(directory, baseName + "*" + ZoneBlueprintFileFormat.BlueprintExtension))
+            {
+                if (!ZoneBlueprintFileFormat.HasPurchaseStamp(candidate, receipt)) continue;
+                alreadySaved = true;
+                blueprint.Name = Path.GetFileNameWithoutExtension(candidate);
+                return candidate;
+            }
+        }
+        string name = GetUniqueBlueprintName(baseName);
         blueprint.Name = name;
-        string path = SaveBlueprint(name, blueprint);
-        return path;
+        return SaveBlueprint(name, blueprint, receipt);
     }
 
     internal static List<ZDO> FindBlueprintWearNTearZdos(Player player, ZoneAreaSelection selection)
@@ -1524,11 +1542,11 @@ internal static class ZoneBlueprintCommands
         return LoadBlueprint(name);
     }
 
-    private static string SaveBlueprint(string name, ZoneBlueprintFile blueprint)
+    private static string SaveBlueprint(string name, ZoneBlueprintFile blueprint, string receipt = "")
     {
         string path = GetBlueprintPath(name);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        ZoneBlueprintFileFormat.WriteFile(path, blueprint);
+        ZoneBlueprintFileFormat.WriteFile(path, blueprint, overwrite: receipt.Length == 0, receipt: receipt);
         bool iconReady = false;
         try
         {
@@ -1626,9 +1644,8 @@ internal static class ZoneBlueprintCommands
         return validEntries > 0 ? "" : HomesteadLocalization.Format("hs_blueprint_no_valid_entries", blueprint.Name);
     }
 
-    private static string GetUniqueBlueprintName(string preferredName)
+    private static string GetUniqueBlueprintName(string baseName)
     {
-        string baseName = SanitizePathSegment(string.IsNullOrWhiteSpace(preferredName) ? "store_blueprint" : preferredName.Trim());
         string candidate = baseName;
         int index = 2;
         while (File.Exists(GetBlueprintPath(candidate)))

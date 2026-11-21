@@ -61,6 +61,23 @@ internal sealed class ZoneBlueprintStoreCatalog
     public List<ZoneBlueprintStoreOffer> Offers { get; set; } = [];
     public List<ZoneBlueprintStoreNotification> Notifications { get; set; } = [];
     public List<ZoneBlueprintStoreBalance> Balances { get; set; } = [];
+    public List<ZonePurchaseReceipt> PendingDeliveries { get; set; } = [];
+}
+
+internal sealed class ZonePurchaseReceipt
+{
+    public string SourceChest { get; set; } = "";
+    public bool Paid { get; set; }
+    public string Id { get; set; } = "";
+    public long World { get; set; }
+    public long Buyer { get; set; }
+    public string Platform { get; set; } = "";
+    public string BlueprintFile { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string ListingId { get; set; } = "";
+    public string OfferId { get; set; } = "";
+
+    internal ZonePurchaseReceipt Clone() => (ZonePurchaseReceipt)MemberwiseClone();
 }
 
 internal sealed class ZoneBlueprintStoreListing
@@ -456,6 +473,10 @@ internal sealed class ZoneBlueprintStoreReadNotificationsRequest
 
 internal sealed class ZoneBlueprintStorePurchaseCompleteResponse : IZoneBlueprintPayloadCarrier
 {
+    public string ReceiptId { get; set; } = "";
+    public string QueryCursor { get; set; } = "";
+    public long World { get; set; }
+    public long Buyer { get; set; }
     public bool Success { get; set; }
     public string Message { get; set; } = "";
     public string ListingId { get; set; } = "";

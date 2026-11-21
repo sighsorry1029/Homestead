@@ -232,14 +232,28 @@ internal static class ZoneBlueprintStoreRpcTransport
     private static void HandlePurchaseCompleteResponse(ZoneBlueprintStoreRpcEnvelope response)
     {
         ZoneBlueprintStorePurchaseCompleteResponse payload = ReadPayload<ZoneBlueprintStorePurchaseCompleteResponse>(response);
+        HandlePurchasedBlueprint(payload);
+    }
+
+    internal static void HandlePurchasedBlueprint(ZoneBlueprintStorePurchaseCompleteResponse payload)
+    {
+        bool recoverable = !string.IsNullOrEmpty(payload.ReceiptId);
+        if (recoverable && (!Guid.TryParseExact(payload.ReceiptId, "N", out _) || !ZoneBlueprintPurchaseDelivery.ForCurrentPlayer(payload))) return;
         if (payload.Success)
         {
             if (ZoneBlueprintNetworkPayload.TryDeserializeBlueprintPayload(payload.BlueprintPayload, payload.BlueprintEncoding, out ZoneBlueprintFile blueprint, out string reason))
             {
                 if (!TrySavePurchasedBlueprint(payload, blueprint, out Exception? error))
                 {
-                    QueuePurchaseSaveRetry(payload, blueprint, error);
+                    if (recoverable)
+                    {
+                        ZoneBlueprintPurchaseDelivery.ScheduleRetry(payload.ReceiptId);
+                        _logger.LogWarning($"Purchased blueprint '{payload.Name}' awaits local save: {error?.Message}");
+                        ZoneBlueprintStoreVisuals.Message(HomesteadLocalization.Text("hs_store_purchase_save_pending"), MessageHud.MessageType.Center);
+                    }
+                    else QueuePurchaseSaveRetry(payload, blueprint, error);
                 }
+                else if (recoverable) ZoneBlueprintPurchaseDelivery.Saved(payload);
             }
             else
             {
@@ -260,7 +274,12 @@ internal static class ZoneBlueprintStoreRpcTransport
         string path;
         try
         {
-            path = ZoneBlueprintCommands.SaveBlueprintFromStore(payload.Name, blueprint);
+            path = ZoneBlueprintCommands.SavePurchaseFile(payload.Name, blueprint, payload.ReceiptId ?? "", out bool alreadySaved);
+            if (alreadySaved)
+            {
+                error = null;
+                return true;
+            }
         }
         catch (Exception ex)
         {

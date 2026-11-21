@@ -173,6 +173,19 @@ internal static class ZoneBlueprintNetworkPayload
         return DecompressUtf8(raw.CompressedEnvelope, raw.MaxOutputBytes);
     }
 
+    internal static bool TryCreatePurchasePayload(ZoneBlueprintFile blueprint, out byte[] bytes, out string reason)
+    {
+        string text = ZoneBlueprintFileFormat.Serialize(blueprint);
+        int size = Encoding.UTF8.GetByteCount(text);
+        if (size > MaxGeneralBlueprintBytes)
+        {
+            bytes = [];
+            reason = HomesteadLocalization.Format("hs_rpc_payload_too_large_uncompressed", FormatBytes(size));
+            return false;
+        }
+        return TryCreateBlueprintPayload(text, false, out bytes, out reason);
+    }
+
     public static bool TryCreateBlueprintPayload(string blueprintText, bool enforceUploadLimit, out byte[] payload, out string reason)
     {
         payload = [];

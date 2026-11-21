@@ -83,16 +83,23 @@ internal static class ZoneBlueprintPurchaseHandoff
     private static void Connected(ZNetPeer peer)
     {
         if (!Connections.Add(peer)) return;
+        ZoneBlueprintPurchaseDelivery.Register(peer);
         peer.m_rpc.Register<ZPackage>(RequestRpc, (rpc, packet) => ReceiveRequest(peer, packet));
         peer.m_rpc.Register<ZPackage>(ResponseRpc, (rpc, packet) => ReceiveResponse(peer, packet));
         peer.m_rpc.Register<int>(HelloRpc, (rpc, protocol) =>
         {
+            if (ZNet.instance && ZNet.instance.IsServer() && peer.IsReady() && protocol == 2)
+            {
+                ZoneBlueprintPurchaseDelivery.Enable(peer);
+                peer.m_rpc.Invoke(ReadyRpc, 2);
+            }
             if (ZNet.instance && ZNet.instance.IsServer() && peer.IsReady() && protocol == 1)
                 peer.m_rpc.Invoke(ReadyRpc, !CraftFromCompat.IsInstalled || CraftFromCompat.IsAvailable ? 1 : 0);
         });
         peer.m_rpc.Register<int>(ReadyRpc, (rpc, protocol) =>
         {
             if (!ZNet.instance || ZNet.instance.IsServer() || peer != ZNet.instance.GetServerPeer() || !peer.IsReady()) return;
+            if (protocol == 2) { ZoneBlueprintPurchaseDelivery.Enable(peer); return; }
             if (protocol == 1) CapableServers.Add(peer);
             else CapableServers.Remove(peer);
         });
@@ -101,6 +108,7 @@ internal static class ZoneBlueprintPurchaseHandoff
     [HarmonyPatch(typeof(ZRoutedRpc), nameof(ZRoutedRpc.RemovePeer)), HarmonyPrefix]
     private static void Disconnected(ZNetPeer peer)
     {
+        ZoneBlueprintPurchaseDelivery.Disconnect(peer);
         Connections.Remove(peer);
         CapableServers.Remove(peer);
         HelloAttempts.Remove(peer);
@@ -114,6 +122,7 @@ internal static class ZoneBlueprintPurchaseHandoff
         if (restart && attempt.Count >= 15) attempt = default;
         if (attempt.Count >= 15 || Time.realtimeSinceStartup < attempt.Next) return;
         HelloAttempts[server] = (attempt.Count + 1, Time.realtimeSinceStartup + 2f);
+        server.m_rpc.Invoke(HelloRpc, 2);
         server.m_rpc.Invoke(HelloRpc, 1);
     }
 
@@ -454,6 +463,8 @@ internal static class ZoneBlueprintPurchaseHandoff
         Frozen.Clear(); Applying.Clear(); OwnerWrites.Clear(); Outcomes.Clear(); Connections.Clear(); _resultBytes = 0; _world = 0;
         _processing = false; _preparing = null;
         CapableServers.Clear(); HelloAttempts.Clear();
+        ZoneBlueprintPurchaseDelivery.ResetPeers();
+        ZoneBlueprintPurchaseDelivery.Reset();
     }
 
     [HarmonyPatch(typeof(ZDO), nameof(ZDO.SetOwner)), HarmonyPrefix]

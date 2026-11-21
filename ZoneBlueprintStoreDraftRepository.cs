@@ -33,7 +33,7 @@ internal static class ZoneBlueprintStoreDraftRepository
         QueueFailed
     }
 
-    private const int CurrentCatalogVersion = 1;
+    private const int CurrentCatalogVersion = 2;
     private const string CatalogFileName = "catalog.yml";
     private const string CatalogBackupSuffix = ".bak";
     private const int MaxListingNameLength = 64;
@@ -170,16 +170,21 @@ internal static class ZoneBlueprintStoreDraftRepository
     public static void SaveCatalog(ZoneBlueprintStoreCatalog catalog, bool immediate = false)
     {
         Directory.CreateDirectory(StoreDirectory);
-        ValidateCatalogVersion(catalog);
-        NormalizeCatalog(catalog);
-        _cachedCatalog = CloneCatalog(catalog);
-        _catalogCacheLoaded = true;
-        _catalogDirty = true;
-        _nextCatalogFlushUtc = DateTime.UtcNow + CatalogFlushDelay;
+        QueueCatalogWrite(catalog);
         if (immediate)
         {
             Flush(force: true);
         }
+    }
+
+    // Retain a completed payment in memory even while the storage directory is inaccessible.
+    internal static void QueueCatalogWrite(ZoneBlueprintStoreCatalog catalog)
+    {
+        ValidateCatalogVersion(catalog);
+        _cachedCatalog = CloneCatalog(catalog);
+        _catalogCacheLoaded = true;
+        _catalogDirty = true;
+        _nextCatalogFlushUtc = DateTime.UtcNow + CatalogFlushDelay;
     }
 
     public static bool TrySaveCatalogImmediate(ZoneBlueprintStoreCatalog catalog, out string reason)
@@ -219,7 +224,7 @@ internal static class ZoneBlueprintStoreDraftRepository
 
         try
         {
-            SaveCatalog(catalog);
+            QueueCatalogWrite(catalog);
             _flushCatalogOnNextUpdate = true;
             _logger?.LogWarning($"Blueprint store catalog rollback for {operation} could not be saved immediately; restored state is queued for retry. {immediateReason}");
             return CatalogRecoveryStatus.QueuedForRetry;
@@ -337,7 +342,7 @@ internal static class ZoneBlueprintStoreDraftRepository
 
     private static void ValidateCatalogVersion(ZoneBlueprintStoreCatalog catalog)
     {
-        if (catalog.Version != CurrentCatalogVersion)
+        if (catalog.Version != 1 && catalog.Version != CurrentCatalogVersion)
         {
             throw new UnsupportedCatalogVersionException(
                 $"Unsupported blueprint store catalog version {catalog.Version}; expected {CurrentCatalogVersion}.");
@@ -406,6 +411,8 @@ internal static class ZoneBlueprintStoreDraftRepository
         catalog.Offers ??= [];
         catalog.Notifications ??= [];
         catalog.Balances ??= [];
+        catalog.PendingDeliveries ??= [];
+        if (catalog.PendingDeliveries.Count != 0) catalog.Version = CurrentCatalogVersion;
     }
 
     public static ZoneBlueprintStoreCatalog CloneCatalog(ZoneBlueprintStoreCatalog source)
@@ -417,6 +424,7 @@ internal static class ZoneBlueprintStoreDraftRepository
             Listings = source.Listings.Select(CloneListing).ToList(),
             Offers = source.Offers.Select(CloneOffer).ToList(),
             Notifications = source.Notifications.Select(CloneNotification).ToList(),
+            PendingDeliveries = source.PendingDeliveries.Select(receipt => receipt.Clone()).ToList(),
             Balances = source.Balances.Select(CloneBalance).ToList()
         };
     }
@@ -506,6 +514,7 @@ internal static class ZoneBlueprintStoreDraftRepository
         if (!string.Equals(HomesteadYaml.Serialize(source), HomesteadYaml.Serialize(clone), StringComparison.Ordinal) ||
             ReferenceEquals(source.Listings, clone.Listings) ||
             ReferenceEquals(source.Offers, clone.Offers) ||
+            ReferenceEquals(source.PendingDeliveries[0], clone.PendingDeliveries[0]) ||
             ReferenceEquals(source.Notifications, clone.Notifications) ||
             ReferenceEquals(source.Balances, clone.Balances) ||
             ReferenceEquals(source.Listings[0].PriceItems, clone.Listings[0].PriceItems) ||
@@ -612,22 +621,24 @@ internal static class ZoneBlueprintStoreDraftRepository
         return true;
     }
 
+    private static HashSet<string> ReferencedBlueprintFiles(ZoneBlueprintStoreCatalog catalog)
+    {
+        return catalog.Listings.Select(listing => listing.BlueprintFile)
+            .Concat(catalog.PendingDeliveries.Select(receipt => receipt.BlueprintFile))
+            .Where(file => !string.IsNullOrWhiteSpace(file)).Select(Path.GetFileName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
     private static void DeleteUnreferencedListingFiles(
         ZoneBlueprintStoreCatalog catalog,
         IEnumerable<string> blueprintFiles)
     {
         try
         {
-            HashSet<string> referencedFiles = catalog.Listings
-                .Select(listing => Path.GetFileName(listing.BlueprintFile ?? ""))
-                .Where(file => !string.IsNullOrWhiteSpace(file))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> referencedFiles = ReferencedBlueprintFiles(catalog);
             foreach (string blueprintFile in blueprintFiles.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                if (!referencedFiles.Contains(Path.GetFileName(blueprintFile)))
-                {
-                    DeleteFile(blueprintFile);
-                }
+                DeleteUnreferencedFile(blueprintFile, referencedFiles);
             }
         }
         catch (Exception ex)
@@ -724,7 +735,9 @@ internal static class ZoneBlueprintStoreDraftRepository
         return true;
     }
 
-    public static void DeleteFile(string blueprintFile)
+    public static void DeleteFile(string blueprintFile) => DeleteUnreferencedFile(blueprintFile, null);
+
+    private static void DeleteUnreferencedFile(string blueprintFile, HashSet<string>? referencedFiles)
     {
         if (string.IsNullOrWhiteSpace(blueprintFile))
         {
@@ -734,6 +747,8 @@ internal static class ZoneBlueprintStoreDraftRepository
         try
         {
             string fileName = Path.GetFileName(blueprintFile);
+            referencedFiles ??= ReferencedBlueprintFiles(LoadCatalogSnapshot());
+            if (referencedFiles.Contains(fileName)) return;
             string path = Path.Combine(StoreDirectory, fileName);
             if (File.Exists(path))
             {
@@ -756,10 +771,7 @@ internal static class ZoneBlueprintStoreDraftRepository
             }
 
             ZoneBlueprintStoreCatalog catalog = LoadCatalogSnapshot();
-            HashSet<string> catalogFiles = catalog.Listings
-                .Select(listing => Path.GetFileName(listing.BlueprintFile ?? ""))
-                .Where(file => !string.IsNullOrWhiteSpace(file))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> catalogFiles = ReferencedBlueprintFiles(catalog);
             DateTime cutoff = DateTime.UtcNow - grace;
 
             foreach (string path in Directory.GetFiles(StoreDirectory, "*" + ZoneBlueprintFileFormat.BlueprintExtension, SearchOption.TopDirectoryOnly))
@@ -789,10 +801,7 @@ internal static class ZoneBlueprintStoreDraftRepository
             }
 
             ZoneBlueprintStoreCatalog catalog = LoadCatalogSnapshot();
-            HashSet<string> catalogFiles = catalog.Listings
-                .Select(listing => Path.GetFileName(listing.BlueprintFile ?? ""))
-                .Where(file => !string.IsNullOrWhiteSpace(file))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> catalogFiles = ReferencedBlueprintFiles(catalog);
             DateTime cutoff = DateTime.UtcNow - grace;
             int deleted = 0;
 

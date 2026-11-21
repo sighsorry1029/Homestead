@@ -52,12 +52,26 @@ internal static class ZoneBlueprintFileFormat
         WriteFile(path, blueprint, overwrite: false);
     }
 
-    private static void WriteFile(string path, ZoneBlueprintFile blueprint, bool overwrite)
+    private const string PurchaseStamp = "# Homestead purchase ";
+
+    internal static bool HasPurchaseStamp(string path, string receipt)
+    {
+        string stamp = PurchaseStamp + receipt;
+        using StreamReader reader = File.OpenText(path);
+        foreach (char c in HeaderName)
+            if (reader.Read() != c) return false;
+        reader.ReadLine();
+        foreach (char c in stamp)
+            if (reader.Read() != c) return false;
+        return reader.Peek() is '\r' or '\n';
+    }
+
+    internal static void WriteFile(string path, ZoneBlueprintFile blueprint, bool overwrite, string receipt = "")
     {
         string tempPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(tempPath, Serialize(blueprint));
+            File.WriteAllText(tempPath, SerializeFile(blueprint, receipt));
             ReadFile(tempPath);
 
             if (!overwrite || !File.Exists(path))
@@ -84,10 +98,13 @@ internal static class ZoneBlueprintFileFormat
         }
     }
 
-    public static string Serialize(ZoneBlueprintFile blueprint)
+    public static string Serialize(ZoneBlueprintFile blueprint) => SerializeFile(blueprint, "");
+
+    private static string SerializeFile(ZoneBlueprintFile blueprint, string receipt)
     {
         StringBuilder builder = new();
         builder.Append(HeaderName).AppendLine(SanitizeHeaderValue(blueprint.Name));
+        if (receipt.Length > 0) builder.Append(PurchaseStamp).AppendLine(receipt);
         builder.Append(HeaderCreator).AppendLine(SanitizeHeaderValue(string.IsNullOrWhiteSpace(blueprint.Creator) ? DefaultCreator : blueprint.Creator));
         builder.Append(HeaderDescription).AppendLine();
         builder.Append(HeaderCategory).AppendLine(DefaultCategory);

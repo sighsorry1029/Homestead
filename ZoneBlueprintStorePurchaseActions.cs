@@ -208,11 +208,23 @@ internal static class ZoneBlueprintStorePurchaseAction
             return HomesteadCommandResult.Fail(reason);
         }
 
-        if (!ZoneBlueprintNetworkPayload.TryCreateBlueprintPayload(ZoneBlueprintFileFormat.Serialize(blueprint), enforceUploadLimit: false, out byte[] purchasePayload, out string payloadReason))
+        if (!ZoneBlueprintNetworkPayload.TryCreatePurchasePayload(blueprint, out byte[] purchasePayload, out string payloadReason))
         {
             return HomesteadCommandResult.Fail(payloadReason);
         }
 
+        long world = ZNet.instance.GetWorldUID();
+        bool recoverable = ZoneBlueprintPurchaseDelivery.CanRecover(requesterPeer);
+        if (recoverable && (world == 0 || !buyer.IsValid || string.IsNullOrEmpty(buyerPlatformId) ||
+            requesterPeer != 0 && string.IsNullOrWhiteSpace(ZNet.instance.GetPeer(requesterPeer)?.m_socket?.GetHostName())))
+            return HomesteadCommandResult.Fail(HomesteadLocalization.Text("hs_common_player_not_ready"));
+        string sourceChest = chestZdo.m_uid.ToString();
+        if (catalog.PendingDeliveries.Any(r => r.World == world && r.SourceChest == sourceChest))
+            return HomesteadCommandResult.Fail(HomesteadLocalization.Text("hs_blueprint_confirmation_incomplete"));
+        if (recoverable && catalog.PendingDeliveries.Count(r => r.World == world && r.Buyer == buyerPlayerId &&
+                r.Platform == buyerPlatformId) >= 64)
+            return HomesteadCommandResult.Fail(HomesteadLocalization.Text("hs_store_purchase_inbox_full"));
+        string receipt = recoverable ? Guid.NewGuid().ToString("N") : "";
         string purchaseMessage = HomesteadLocalization.Format(
             "hs_store_purchased",
             listing.Name,
@@ -223,6 +235,9 @@ internal static class ZoneBlueprintStorePurchaseAction
             {
                 Success = true,
                 Message = purchaseMessage,
+                ReceiptId = receipt,
+                World = world,
+                Buyer = buyerPlayerId,
                 ListingId = listing.ListingId,
                 OfferId = offerId,
                 Name = listing.Name,
@@ -242,6 +257,17 @@ internal static class ZoneBlueprintStorePurchaseAction
         }
 
         ZoneBlueprintStoreCatalog rollbackCatalog = ZoneBlueprintStoreDraftRepository.CloneCatalog(catalog);
+        ZonePurchaseReceipt? delivery = null;
+        if (recoverable)
+        {
+            delivery = new ZonePurchaseReceipt
+            {
+                SourceChest = sourceChest,
+                Id = receipt, World = world, Buyer = buyerPlayerId, Platform = buyerPlatformId,
+                Name = listing.Name, BlueprintFile = listing.BlueprintFile, ListingId = listing.ListingId, OfferId = offerId
+            };
+            catalog.PendingDeliveries.Add(delivery);
+        }
         ZoneBlueprintStoreEconomy.CreditSeller(catalog, listing, priceItems, incrementPurchaseCount: true);
         ZoneBlueprintStoreNotification notification = ZoneBlueprintStoreNotifications.AddPurchaseNotification(catalog, listing, buyerName, priceItems, offerId);
         if (offer != null)
@@ -264,6 +290,16 @@ internal static class ZoneBlueprintStorePurchaseAction
         }
 
         purchaseResponse = preparedPurchaseResponse;
+        if (delivery != null)
+        {
+            // A reservation on disk is not proof that escrow was consumed. Only a paid receipt is claimable.
+            delivery.Paid = true;
+            if (!ZoneBlueprintStoreDraftRepository.TrySaveCatalogImmediate(catalog, out string error))
+            {
+                ZoneBlueprintStoreDraftRepository.QueueCatalogWrite(catalog);
+                HomesteadPlugin.HomesteadLogger.LogWarning($"Payment completed; retrying the receipt commit for {receipt}: {error}");
+            }
+        }
         try
         {
             if (chest != null)

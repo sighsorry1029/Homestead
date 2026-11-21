@@ -44,6 +44,7 @@ internal static class ZoneBlueprintStore
     {
         ZoneBlueprintStoreRpcTransport.RegisterRpcs();
         ZoneBlueprintStoreRpcTransport.Update();
+        ZoneBlueprintPurchaseDelivery.Update();
         ZoneBlueprintStoreDraftRepository.Update();
         ZoneBlueprintStoreUi.Update();
         ZoneBlueprintStorePriceEditorUi.Update();
@@ -60,6 +61,7 @@ internal static class ZoneBlueprintStore
     {
         ZoneBlueprintStorePanelLayout.FlushPending();
         ZoneBlueprintStoreRpcTransport.ResetForWorldSession();
+        ZoneBlueprintPurchaseDelivery.Reset();
         ZoneBlueprintStoreNotifications.ResetNotificationSession();
         ZoneBlueprintStoreListAction.ResetForWorldSession();
         ZoneBlueprintStoreMaintenance.ResetForWorldSession();
@@ -82,6 +84,7 @@ internal static class ZoneBlueprintStore
         ZoneBlueprintStorePreviewTool.DeactivateActive();
         if (ZoneBlueprintStoreUi.Open())
         {
+            ZoneBlueprintPurchaseDelivery.Reset();
             ZoneBlueprintStoreUi.RequestCurrentPage(includeNotifications: true);
             ZoneBlueprintStoreNotifications.ScheduleRecentNotifications();
         }

@@ -61,8 +61,13 @@ public sealed partial class Probe
             peers.Add(reconnect);
             var stranger = HandoffConnect(listener, 2, HandoffBuyer + 7, point, handoff);
             peers.Add(stranger);
+            foreach (var endpoint in peers)
+            {
+                endpoint.Client.Invoke(HandoffHelloRpc, 2);
+                HandoffPump(peers, () => endpoint.Capabilities.Contains(2), "receipt protocol capability");
+            }
             owner.Client.Invoke(HandoffHelloRpc, 1);
-            HandoffPump(peers, () => owner.Capabilities.Count > 0, "server capability handshake");
+            HandoffPump(peers, () => owner.Capabilities.Contains(1), "server capability handshake");
             Check(owner.Capabilities.Last() == 1, "enabled native server acknowledges the purchase handoff protocol through TCP");
 
             object blueprint = Call("ZoneBlueprintFileFormat", "Deserialize",
@@ -73,7 +78,7 @@ public sealed partial class Probe
             blueprintPath = Path.Combine(store, blueprintFile);
             object listing = Activator.CreateInstance(mod.GetType("Homestead.ZoneBlueprintStoreListing", true));
             HandoffSet(listing, "ListingId", listingId);
-            HandoffSet(listing, "Name", "handoff_probe");
+            HandoffSet(listing, "Name", "receipt_probe_" + Guid.NewGuid().ToString("N"));
             HandoffSet(listing, "SellerName", "Handoff seller fixture");
             HandoffSet(listing, "SellerPlayerId", HandoffSeller);
             HandoffSet(listing, "BlueprintFile", blueprintFile);
@@ -112,6 +117,8 @@ public sealed partial class Probe
             HandoffPump(peers, () => stranger.Replies.Count >= expectedReplies, "wrong buyer rejection");
             Check(!stranger.Replies.Last().Success && before.SequenceEqual(HandoffSnapshot(wrongBuyer)) &&
                 HandoffPurchaseCount(listingId) == 0, "even a current chest owner cannot spend another buyer's ledger");
+
+            CheckReceiptPreflight(owner, peers, listingId, blueprintFile, point, targets);
 
             // A current owner's explicit immutable snapshot is the authority.
             // The server deliberately has a higher revision with empty escrow.
@@ -195,6 +202,7 @@ public sealed partial class Probe
             }
             finally { resultBytes.SetValue(null, originalResultBytes); }
 
+            CheckPurchaseDeliveryRecovery(success, reconnect, stranger, peers, listingId, blueprintPath);
             HandoffLoadedFreeze(handoff, point);
             HandoffClientResponses(handoff, owner, stranger, peers, point, targets);
             File.AppendAllText(report, "PASS PurchaseHandoff real TCP server purchase and client response validation; client role/peer identities are controlled in one native process, not two logged-in clients\n");
@@ -470,6 +478,7 @@ public sealed partial class Probe
         internal long Owner;
         internal bool Success;
         internal bool CancelledBeforeApply;
+        internal object Payload;
         internal byte[] Blueprint;
         internal byte[] Bytes;
     }
@@ -507,7 +516,10 @@ public sealed partial class Probe
             bool cancelledBeforeApply = response.ReadBool();
             object envelope = HandoffDeserialize("ZoneBlueprintStoreRpcEnvelope", response.ReadString());
             byte[] blueprint = response.ReadByteArray();
-            endpoint.Replies.Add(new HandoffReply { Nonce = nonce, Id = id, Owner = owner, Blueprint = blueprint, Bytes = bytes, CancelledBeforeApply = cancelledBeforeApply,
+            object payload = (string)HandoffGet(envelope, "Type") == "purchase_complete"
+                ? HandoffDeserialize("ZoneBlueprintStorePurchaseCompleteResponse", (string)HandoffGet(envelope, "PayloadYaml")) : null;
+            if (payload != null) HandoffSet(payload, "BlueprintPayload", blueprint);
+            endpoint.Replies.Add(new HandoffReply { Payload = payload, Nonce = nonce, Id = id, Owner = owner, Blueprint = blueprint, Bytes = bytes, CancelledBeforeApply = cancelledBeforeApply,
                 Success = (string)HandoffGet(envelope, "Type") == "purchase_complete" && blueprint.Length > 0 });
         });
         ZNet.instance.GetPeers().Add(endpoint.Peer);
