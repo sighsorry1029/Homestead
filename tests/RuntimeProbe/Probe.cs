@@ -191,6 +191,7 @@ public sealed partial class Probe : BaseUnityPlugin
             Check(count > 50, "Harmony installed: " + count + " targets");
             Check(Localization.instance.Localize("$hs_area_save_name") != "$hs_area_save_name", "localization registered");
             CheckBlueprintPayloadLimits();
+            CheckChestInventoryActivity();
             CheckPrefabs();
             CheckContents();
             PriceDraftRestoreChecks.Run(mod, Check);

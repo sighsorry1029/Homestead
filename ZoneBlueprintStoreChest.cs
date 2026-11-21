@@ -43,8 +43,7 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
 
     private ZNetView? _nview;
     private Container? _container;
-    private int _lastInventorySignatureHash;
-    private bool _hasInventorySignature;
+    private int? _lastInventorySignatureHash;
     private string _cachedMode = "";
     private string _cachedListingId = "";
     private string _cachedBlueprintName = "";
@@ -596,12 +595,12 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
                 session.AcceptAllNeeded(_container.GetInventory(), item => !CraftFromCompat.IsPlainItem(item), exactPrefabs: true);
                 return session.AcceptPulledByPrefab(amounts);
             },
-            () => { _hasInventorySignature = false; },
+            () => { _lastInventorySignatureHash = null; },
             (amount, status) =>
             {
                 if (CraftFromCompat.Succeeded(status))
                 {
-                    _hasInventorySignature = false;
+                    _lastInventorySignatureHash = null;
                     Touch();
                     if (amount > 0 && message) player.Message(MessageHud.MessageType.TopLeft,
                         HomesteadLocalization.Format("hs_store_accepted_purchase_materials", amount));
@@ -952,21 +951,10 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
 
     private void TouchWhenInventoryChanged()
     {
-        int signature = ZoneMaterialEscrow.GetInventorySignatureHash(_container?.m_inventory);
-        if (!_hasInventorySignature)
+        if (ZoneBlueprintChestLifecycle.ObserveInventoryChange(_container?.m_inventory, ref _lastInventorySignatureHash))
         {
-            _lastInventorySignatureHash = signature;
-            _hasInventorySignature = true;
-            return;
+            Touch();
         }
-
-        if (signature == _lastInventorySignatureHash)
-        {
-            return;
-        }
-
-        _lastInventorySignatureHash = signature;
-        Touch();
     }
 
     private void CheckAutoCleanup()

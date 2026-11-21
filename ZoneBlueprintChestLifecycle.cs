@@ -70,6 +70,16 @@ internal static class ZoneBlueprintChestLifecycle
         nview.InvokeRPC(TouchRpcName, playerId);
     }
 
+    internal static bool ObserveInventoryChange(Inventory? inventory, ref int? previousSignature)
+    {
+        int signature = ZoneMaterialEscrow.GetInventorySignatureHash(inventory);
+        // The first observation (including after a deposit reset) establishes
+        // a baseline without extending the chest's lifetime.
+        bool changed = previousSignature.HasValue && previousSignature.Value != signature;
+        previousSignature = signature;
+        return changed;
+    }
+
     private static void HandleTouchRequest(
         ZNetView nview,
         Container? container,

@@ -55,8 +55,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
     private string _failedBlueprintName = "";
     private string _lastPlanLoadFailure = "";
     private string _requestedServerPreviewName = "";
-    private int _lastInventorySignatureHash;
-    private bool _hasInventorySignature;
+    private int? _lastInventorySignatureHash;
     private float _nextCleanupCheck;
     private float _nextFailedPlanReloadAt;
     private float _nextFailedPlanWarningAt;
@@ -339,21 +338,10 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 
     private void TouchWhenInventoryChanged()
     {
-        int signature = ZoneMaterialEscrow.GetInventorySignatureHash(_container?.m_inventory);
-        if (!_hasInventorySignature)
+        if (ZoneBlueprintChestLifecycle.ObserveInventoryChange(_container?.m_inventory, ref _lastInventorySignatureHash))
         {
-            _lastInventorySignatureHash = signature;
-            _hasInventorySignature = true;
-            return;
+            Touch();
         }
-
-        if (signature == _lastInventorySignatureHash)
-        {
-            return;
-        }
-
-        _lastInventorySignatureHash = signature;
-        Touch();
     }
 
     private void CheckAutoCleanup()
@@ -659,13 +647,13 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
                 session.AcceptAllNeeded(_container.GetInventory(), item => !CraftFromCompat.IsPlainItem(item), exactPrefabs: true);
                 return session.AcceptPulledByPrefab(amounts);
             },
-            () => { _lastReadySignature = ""; _hasInventorySignature = false; },
+            () => { _lastReadySignature = ""; _lastInventorySignatureHash = null; },
             (amount, status) =>
             {
                 if (CraftFromCompat.Succeeded(status))
                 {
                     _lastReadySignature = "";
-                    _hasInventorySignature = false;
+                    _lastInventorySignatureHash = null;
                     Touch();
                     if (amount > 0)
                     {
