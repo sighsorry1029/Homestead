@@ -10,7 +10,7 @@ internal static class ZoneBuildCamera
 {
     internal struct EyeOriginOverrideState
     {
-        public bool Changed;
+        public Transform? Eye;
         public Vector3 OriginalEyePosition;
     }
 
@@ -264,18 +264,19 @@ internal static class ZoneBuildCamera
 
         EyeOriginOverrideState state = new()
         {
-            Changed = true,
+            Eye = player.m_eye,
             OriginalEyePosition = player.m_eye.position
         };
         player.m_eye.position = origin;
         return state;
     }
 
-    internal static void EndEyeOriginOverride(Player player, EyeOriginOverrideState state)
+    internal static void EndEyeOriginOverride(ref EyeOriginOverrideState state)
     {
-        if (state.Changed && player && player.m_eye)
+        if (state.Eye)
         {
-            player.m_eye.position = state.OriginalEyePosition;
+            state.Eye!.position = state.OriginalEyePosition;
+            state.Eye = null;
         }
     }
 

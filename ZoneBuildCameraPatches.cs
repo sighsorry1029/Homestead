@@ -16,59 +16,31 @@ internal static class ZoneBuildCameraCraftingStationHaveBuildStationInRangePatch
     }
 }
 
-[HarmonyPatch(typeof(Player), nameof(Player.PieceRayTest))]
-internal static class ZoneBuildCameraPlayerPieceRayTestPatch
+[HarmonyPatch]
+internal static class ZoneBuildCameraEyeOriginPatch
 {
+    private static System.Collections.Generic.IEnumerable<System.Reflection.MethodBase> TargetMethods()
+    {
+        yield return AccessTools.DeclaredMethod(typeof(Player), nameof(Player.PieceRayTest));
+        yield return AccessTools.DeclaredMethod(typeof(Player), nameof(Player.UpdateWearNTearHover));
+        yield return AccessTools.DeclaredMethod(typeof(Player), nameof(Player.CopyPiece));
+        yield return AccessTools.DeclaredMethod(typeof(Player), nameof(Player.RemovePiece));
+    }
+
     private static void Prefix(Player __instance, ref ZoneBuildCamera.EyeOriginOverrideState __state)
     {
         __state = ZoneBuildCamera.BeginEyeOriginOverride(__instance);
     }
 
-    private static void Postfix(Player __instance, ZoneBuildCamera.EyeOriginOverrideState __state)
+    private static void Postfix(ref ZoneBuildCamera.EyeOriginOverrideState __state)
     {
-        ZoneBuildCamera.EndEyeOriginOverride(__instance, __state);
-    }
-}
-
-[HarmonyPatch(typeof(Player), nameof(Player.UpdateWearNTearHover))]
-internal static class ZoneBuildCameraPlayerUpdateWearNTearHoverPatch
-{
-    private static void Prefix(Player __instance, ref ZoneBuildCamera.EyeOriginOverrideState __state)
-    {
-        __state = ZoneBuildCamera.BeginEyeOriginOverride(__instance);
+        ZoneBuildCamera.EndEyeOriginOverride(ref __state);
     }
 
-    private static void Postfix(Player __instance, ZoneBuildCamera.EyeOriginOverrideState __state)
+    // An exception can skip the normal Postfix. The first restoration consumes the saved eye.
+    private static void Finalizer(ref ZoneBuildCamera.EyeOriginOverrideState __state)
     {
-        ZoneBuildCamera.EndEyeOriginOverride(__instance, __state);
-    }
-}
-
-[HarmonyPatch(typeof(Player), nameof(Player.CopyPiece))]
-internal static class ZoneBuildCameraPlayerCopyPiecePatch
-{
-    private static void Prefix(Player __instance, ref ZoneBuildCamera.EyeOriginOverrideState __state)
-    {
-        __state = ZoneBuildCamera.BeginEyeOriginOverride(__instance);
-    }
-
-    private static void Postfix(Player __instance, ZoneBuildCamera.EyeOriginOverrideState __state)
-    {
-        ZoneBuildCamera.EndEyeOriginOverride(__instance, __state);
-    }
-}
-
-[HarmonyPatch(typeof(Player), nameof(Player.RemovePiece))]
-internal static class ZoneBuildCameraPlayerRemovePiecePatch
-{
-    private static void Prefix(Player __instance, ref ZoneBuildCamera.EyeOriginOverrideState __state)
-    {
-        __state = ZoneBuildCamera.BeginEyeOriginOverride(__instance);
-    }
-
-    private static void Postfix(Player __instance, ZoneBuildCamera.EyeOriginOverrideState __state)
-    {
-        ZoneBuildCamera.EndEyeOriginOverride(__instance, __state);
+        ZoneBuildCamera.EndEyeOriginOverride(ref __state);
     }
 }
 

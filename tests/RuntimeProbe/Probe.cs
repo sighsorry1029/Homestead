@@ -192,6 +192,7 @@ public sealed partial class Probe : BaseUnityPlugin
             Check(Localization.instance.Localize("$hs_area_save_name") != "$hs_area_save_name", "localization registered");
             CheckBlueprintPayloadLimits();
             CheckChestInventoryActivity();
+            CheckEyeOriginRecovery();
             CheckPrefabs();
             CheckContents();
             PriceDraftRestoreChecks.Run(mod, Check);
