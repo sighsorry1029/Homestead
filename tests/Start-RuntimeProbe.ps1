@@ -21,12 +21,21 @@ param(
     [string]$GizmoAssemblyPath,
     [string]$PlantEasilyAssemblyPath,
     [string]$AssemblyPath,
+    [switch]$CraftFromOnly,
+    [string]$CraftFromAssemblyPath,
     [int]$Width = 1280,
     [int]$Height = 720
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $root = Join-Path $project "artifacts/runtime-$Role"
+if ($CraftFromOnly) {
+    if ($UiOnly -or $IconOnly -or $CameraTooltipOnly -or $PlacementOnly -or $GridOnly -or $RotationOnly -or $InfinityHammerOnly -or $ZenRedecorateOnly -or $ClanOnly -or $PathOfValheimanOnly -or $HammerModeOnly) { throw 'CFC material probe must run separately.' }
+    if ($CraftFromAssemblyPath -and -not (Test-Path -LiteralPath $CraftFromAssemblyPath -PathType Leaf)) { throw 'CFC DLL not found.' }
+    $variant = if ($CraftFromAssemblyPath) { 'craftfrom' } else { 'no-craftfrom' }
+    $root = Join-Path $project "artifacts/runtime-$variant-$Role"
+    if (-not $CraftFromAssemblyPath -and (Test-Path "$root/BepInEx/plugins/CraftFrom.dll")) { throw 'No-CFC fixture contains CFC.' }
+}
 if ($HammerModeOnly) {
     if ($PathOfValheimanOnly -or $ClanOnly -or $ZenRedecorateOnly -or $InfinityHammerOnly -or $RotationOnly -or $PlacementOnly -or $GridOnly -or $CameraTooltipOnly -or $UiOnly -or $IconOnly) { throw 'Hammer mode probe must run separately.' }
     $root = Join-Path $project "artifacts/runtime-hammer-$Role"
@@ -101,6 +110,7 @@ Copy-Item -LiteralPath "$ClientInstall/winhttp.dll", "$ClientInstall/doorstop_co
 Get-ChildItem -LiteralPath "$ClientInstall/BepInEx/core" -File | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination "$root/BepInEx/core" -Force }
 if ([string]::IsNullOrWhiteSpace($AssemblyPath)) { $AssemblyPath = "$project/bin/$Configuration/Homestead.dll" }
 Copy-Item -LiteralPath $AssemblyPath -Destination "$root/BepInEx/plugins/Homestead.dll" -Force
+if ($CraftFromAssemblyPath) { Copy-Item -LiteralPath $CraftFromAssemblyPath -Destination "$root/BepInEx/plugins/CraftFrom.dll" -Force }
 Copy-Item -LiteralPath "$PSScriptRoot/RuntimeProbe/bin/Debug/net48/RuntimeProbe.dll" -Destination "$root/BepInEx/plugins" -Force
 if ($PlacementOnly) { Copy-Item -LiteralPath $PlantEasilyAssemblyPath -Destination "$root/BepInEx/plugins/Advize_PlantEasily.dll" -Force }
 if ($ClanOnly -and $ClanAssemblyPath) { Copy-Item -LiteralPath $ClanAssemblyPath -Destination "$root/BepInEx/plugins/Clan.dll" -Force }
@@ -128,8 +138,12 @@ if ($ZenRedecorateOnly) { $arguments += '-homestead-zen-probe' }
 if ($ClanOnly) { $arguments += '-homestead-clan-probe' }
 if ($PathOfValheimanOnly) { $arguments += '-homestead-pov-probe' }
 if ($HammerModeOnly) { $arguments += '-homestead-hammer-probe' }
+if ($CraftFromOnly) { $arguments += '-homestead-craftfrom-probe' }
+if ($CraftFromOnly -and $CraftFromAssemblyPath) { $arguments += '-homestead-expect-craftfrom' }
 if ($Role -eq 'server') {
-    $arguments += @('-nographics', '-name', 'HomesteadCompatibility', '-port', '2499', '-world', 'HomesteadCompatibility', '-password', 'codex-test-only', '-public', '0')
+    $probePort = if ($CraftFromOnly) { '2509' } else { '2499' }
+    $probeWorld = if ($CraftFromOnly) { 'HomesteadCraftFrom-' + [guid]::NewGuid().ToString('N') } else { 'HomesteadCompatibility' }
+    $arguments += @('-nographics', '-name', 'HomesteadCompatibility', '-port', $probePort, '-world', $probeWorld, '-password', 'codex-test-only', '-public', '0')
 } else {
     $arguments += @('-screen-fullscreen', '0', '-screen-width', $Width, '-screen-height', $Height)
 }

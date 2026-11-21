@@ -137,6 +137,8 @@
     </ItemGroup>
     <ItemGroup>
         <Compile Include="AzuCraftyBoxesCompat.cs"/>
+        <Compile Include="CraftFromCompat.cs"/>
+        <Compile Include="ZoneBlueprintPurchaseHandoff.cs"/>
         <Compile Include="AzuExtendedPlayerInventoryCompat.cs"/>
         <Compile Include="BlueprintTerrainContactSampler.cs"/>
         <Compile Include="BlueprintBuildCostPolicy.cs"/>

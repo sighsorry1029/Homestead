@@ -89,6 +89,7 @@ hs_blueprint_confirmed: "Confirmed Homestead blueprint '{0}' ({1} WearNTear, ter
 hs_blueprint_other_creator: "Only the player who placed this Homestead Blueprint Chest can confirm it."
 hs_blueprint_confirmation_in_progress: "Blueprint confirmation is already in progress."
 hs_blueprint_confirmation_incomplete: "Blueprint confirmation did not complete."
+hs_blueprint_clear_chest_before_confirm: "Remove the remaining items from this chest before confirming. Deposited materials are kept."
 hs_blueprint_confirmation_rollback_incomplete: "Blueprint confirmation was canceled, but {0} rollback operations failed. Inspect the area before retrying."
 hs_blueprint_terrain_apply_failed: "Blueprint terrain support could not be applied safely. Existing terrain edits were left intact, no pieces were placed, and deposited materials remain in the plan chest."
 hs_blueprint_terrain_rollback_incomplete: "Blueprint terrain support failed and could not be fully rolled back. No pieces were placed; inspect the area before retrying."

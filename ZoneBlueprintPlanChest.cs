@@ -110,6 +110,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
     private void OnDestroy()
     {
         _confirmationCanceled = true;
+        CraftFromCompat.Cancel(this);
         ActiveAnchors.Remove(this);
         ReleaseAzuCraftyBoxesContainer("PlanChest.OnDestroy");
         TryRefundDepositedMaterials("Unity.OnDestroy");
@@ -166,6 +167,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 
     public bool TryConfirm(Player player)
     {
+        if (CraftFromCompat.IsBlocked(this) && !(CraftFromCompat.IsAvailable && BlueprintConfig.AzuCraftyBoxesPullOnConfirm)) return true;
         if (_nview == null || !_nview.IsValid())
         {
             return true;
@@ -182,7 +184,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
             return true;
         }
 
-        if (_confirmInProgress)
+        if (_confirmInProgress || CraftFromCompat.IsBusy(this))
         {
             Message(player, HomesteadLocalization.Text("hs_blueprint_confirmation_in_progress"), MessageHud.MessageType.Center);
             return true;
@@ -197,6 +199,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 
     private IEnumerator ConfirmWithPermit(Player player, ZDO zdo)
     {
+        string requestedName = zdo.GetString(BlueprintNameKey, "");
         try
         {
             _confirmationPermit = ZoneBlueprintConfirmation.Begin(zdo);
@@ -213,7 +216,22 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
                 Message(player, HomesteadLocalization.Text("hs_blueprint_confirmation_incomplete"), MessageHud.MessageType.Center);
                 yield break;
             }
-            if (!_nview.IsOwner()) _nview.ClaimOwnership();
+            if (CraftFromCompat.IsAvailable && BlueprintConfig.AzuCraftyBoxesPullOnConfirm)
+            {
+                bool finished = false;
+                string status = "unavailable";
+                if (!BeginCraftFromPull(player, "confirm", message: true, (_, result) => { status = result; finished = true; }))
+                {
+                    Message(player, HomesteadLocalization.Text("hs_blueprint_confirmation_incomplete"), MessageHud.MessageType.Center);
+                    yield break;
+                }
+                while (!finished && this && player && !_confirmationCanceled && CraftFromCompat.IsBusy(this))
+                    yield return null;
+                if (!finished || !CraftFromCompat.Succeeded(status) || _confirmationCanceled || !_confirmationPermit.IsValid)
+                    yield break;
+            }
+            else if (!_nview.IsOwner()) _nview.ClaimOwnership();
+            if (player == null || this == null || _nview == null || !_nview.IsValid() || GetBlueprintName() != requestedName) yield break;
             if (!_nview.IsOwner())
             {
                 Message(player, HomesteadLocalization.Text("hs_blueprint_confirmation_incomplete"), MessageHud.MessageType.Center);
@@ -228,11 +246,18 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
                 yield break;
             }
             AbsorbContainerMaterials();
-            if (BlueprintConfig.AzuCraftyBoxesPullOnConfirm) TryPullAvailableMaterials(player, "confirm", message: true);
+            if (_container != null && _container.GetInventory().NrOfItems() != 0)
+            {
+                Message(player, HomesteadLocalization.Text("hs_blueprint_clear_chest_before_confirm"), MessageHud.MessageType.Center);
+                yield break;
+            }
+            if (BlueprintConfig.AzuCraftyBoxesPullOnConfirm && !CraftFromCompat.IsInstalled)
+                TryPullAvailableMaterials(player, "confirm", message: true);
             yield return ConfirmAsync(player, name, _blueprint, anchor, rotation, GetDepositedMaterials());
         }
         finally
         {
+            CraftFromCompat.Cancel(this);
             if (_confirmationPermit != null) ZoneBlueprintConfirmation.End(_confirmationPermit, _confirmationCommitted);
             _confirmationPermit = null;
             _confirmInProgress = false;
@@ -276,6 +301,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 
     private void Tick()
     {
+        if (CraftFromCompat.IsBusy(this) || CraftFromCompat.IsBlocked(this)) return;
         if (_nview == null || !_nview.IsValid())
         {
             return;
@@ -494,7 +520,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 
     private void AbsorbContainerMaterials()
     {
-        if (_container?.m_inventory == null || _absorbing)
+        if (_container?.m_inventory == null || _absorbing || CraftFromCompat.IsBusy(this) || CraftFromCompat.IsBlocked(this))
         {
             return;
         }
@@ -509,7 +535,9 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
         ZoneMaterialEscrow.AbsorbResult result;
         try
         {
-            result = CreateMaterialSession().AbsorbUnexpectedInventoryItems(_container.m_inventory, transform.position, preferInventory: false);
+            result = CreateMaterialSession().AbsorbUnexpectedInventoryItems(_container.m_inventory, transform.position, preferInventory: false,
+                skip: CraftFromCompat.IsAvailable ? item => !CraftFromCompat.IsPlainItem(item) : null,
+                exactPrefabs: CraftFromCompat.IsAvailable);
         }
         finally
         {
@@ -527,6 +555,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 
     public bool TryAcceptMaterialFromInventory(Inventory sourceInventory, ItemDrop.ItemData item, int requestedAmount, bool message)
     {
+        if (_nview == null || !_nview.IsValid() || !_nview.IsOwner() || CraftFromCompat.IsBusy(this) || CraftFromCompat.IsBlocked(this)) return false;
         string readyBefore = CaptureReadySignature();
         int accepted = AcceptMaterialFromInventory(sourceInventory, item, requestedAmount);
         if (accepted > 0)
@@ -553,7 +582,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 
     public bool TryAcceptAllFromPlayer(Player player)
     {
-        if (player == null)
+        if (player == null || _nview == null || !_nview.IsValid() || !_nview.IsOwner() || CraftFromCompat.IsBusy(this) || CraftFromCompat.IsBlocked(this))
         {
             return false;
         }
@@ -581,7 +610,12 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 
     public int TryPullAvailableMaterials(Player player, string trigger, bool message)
     {
-        if (player == null || _nview == null || !_nview.IsValid() || !ReloadPlan())
+        if (CraftFromCompat.IsInstalled)
+        {
+            BeginCraftFromPull(player, trigger, message, (_, _) => { });
+            return 0;
+        }
+        if (player == null || _nview == null || !_nview.IsValid() || !_nview.IsOwner() || !ReloadPlan())
         {
             return 0;
         }
@@ -610,9 +644,45 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
         return total;
     }
 
+    internal bool BeginCraftFromPull(Player player, string trigger, bool message, Action<int, string> completed)
+    {
+        if (!player || !_nview || !_nview.IsValid() || !_container || !ReloadPlan() || _confirmationCanceled) return false;
+        string name = GetBlueprintName();
+        string readyBefore = CaptureReadySignature();
+        return CraftFromCompat.Begin(this, player,
+            () => CreateMaterialSession().GetMissingAfterInventory(_container.GetInventory(), CraftFromCompat.IsPlainItem),
+            () => !_confirmationCanceled && GetBlueprintName() == name &&
+                (trigger == "confirm" ? _confirmationPermit?.IsValid == true : !_confirmInProgress),
+            amounts =>
+            {
+                ZoneMaterialEscrow.Session session = CreateMaterialSession();
+                session.AcceptAllNeeded(_container.GetInventory(), item => !CraftFromCompat.IsPlainItem(item), exactPrefabs: true);
+                return session.AcceptPulledByPrefab(amounts);
+            },
+            () => { _lastReadySignature = ""; _hasInventorySignature = false; },
+            (amount, status) =>
+            {
+                if (CraftFromCompat.Succeeded(status))
+                {
+                    _lastReadySignature = "";
+                    _hasInventorySignature = false;
+                    Touch();
+                    if (amount > 0)
+                    {
+                        PlayProgressSfxIfReadyAdvanced(readyBefore, amount);
+                        if (message) player.Message(MessageHud.MessageType.TopLeft,
+                            HomesteadLocalization.Format("hs_blueprint_accepted_materials", amount));
+                    }
+                }
+                else if (message) Message(player, HomesteadLocalization.Text("hs_blueprint_confirmation_incomplete"), MessageHud.MessageType.Center);
+                completed(amount, status);
+            });
+    }
+
     public int TryPullFromAzuCraftyBoxes(Player player, string trigger, bool message, bool playProgressSfx = true)
     {
-        if (_nview == null || !_nview.IsValid() || !ReloadPlan())
+        if (_nview == null || !_nview.IsValid() || !_nview.IsOwner() || CraftFromCompat.IsBusy(this) ||
+            CraftFromCompat.IsBlocked(this) || !ReloadPlan())
         {
             return 0;
         }
@@ -667,6 +737,8 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 
     private void AcceptMaterialAmount(ZoneBlueprintRequirement requirement, int amount)
     {
+        if (_nview == null || !_nview.IsValid() || !_nview.IsOwner() || CraftFromCompat.IsBlocked(this))
+            throw new InvalidOperationException("Blueprint material ledger lost authority.");
         if (amount <= 0)
         {
             return;
@@ -1200,6 +1272,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 
     private void TryRefundDepositedMaterials(string source)
     {
+        if (CraftFromCompat.IsBlocked(this)) return;
         if (_refundStarted || _nview == null)
         {
             return;

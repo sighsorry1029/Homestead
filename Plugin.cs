@@ -15,6 +15,7 @@ namespace Homestead;
 [BepInDependency("sighsorry.InventorySlots", BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency("sighsorry.VeiledRecipes", BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency("Azumatt.AzuCraftyBoxes", BepInDependency.DependencyFlags.SoftDependency)]
+[BepInDependency(CraftFromCompat.PluginGuid, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(PlantEasilyCompat.PluginGuid, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(InfinityHammerCompat.PluginGuid, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(PathOfValheimanCompat.PluginGuid, BepInDependency.DependencyFlags.SoftDependency)]

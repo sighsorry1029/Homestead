@@ -47,6 +47,7 @@ public sealed partial class Probe : BaseUnityPlugin
         bool clanOnly = Environment.GetCommandLineArgs().Contains("-homestead-clan-probe");
         bool povOnly = Environment.GetCommandLineArgs().Contains("-homestead-pov-probe");
         bool hammerOnly = Environment.GetCommandLineArgs().Contains("-homestead-hammer-probe");
+        bool cfcOnly = Environment.GetCommandLineArgs().Contains("-homestead-craftfrom-probe");
         if (!headless)
         {
             yield return new WaitForSeconds(6f);
@@ -84,6 +85,26 @@ public sealed partial class Probe : BaseUnityPlugin
             if (valkyrie && Player.m_localPlayer.InIntro()) valkyrie.DropPlayer();
             while (Player.m_localPlayer.InCutscene() && Time.realtimeSinceStartup < deadline) yield return null;
             yield return new WaitForSeconds(1f);
+        }
+        if (cfcOnly)
+        {
+            IEnumerator cfc = CheckCraftFrom();
+            while (true)
+            {
+                try { if (!cfc.MoveNext()) break; }
+                catch (Exception ex) { Fail(ex); yield break; }
+                yield return cfc.Current;
+            }
+            IEnumerator handoff = CheckPurchaseHandoff();
+            while (true)
+            {
+                try { if (!handoff.MoveNext()) break; }
+                catch (Exception ex) { Fail(ex); yield break; }
+                yield return handoff.Current;
+            }
+            File.AppendAllText(report, "COMPLETE CraftFrom\n");
+            Application.Quit();
+            yield break;
         }
         if (hammerOnly)
         {

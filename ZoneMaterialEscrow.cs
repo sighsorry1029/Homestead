@@ -49,7 +49,7 @@ internal static class ZoneMaterialEscrow
             return take;
         }
 
-        public int AcceptAllNeeded(Inventory sourceInventory, Func<ItemDrop.ItemData, bool>? skip = null)
+        public int AcceptAllNeeded(Inventory sourceInventory, Func<ItemDrop.ItemData, bool>? skip = null, bool exactPrefabs = false)
         {
             if (sourceInventory == null)
             {
@@ -59,7 +59,7 @@ internal static class ZoneMaterialEscrow
             int accepted = 0;
             foreach (ItemDrop.ItemData item in sourceInventory.GetAllItems().ToList())
             {
-                if (skip?.Invoke(item) == true)
+                if (skip?.Invoke(item) == true || exactPrefabs && !IsExactMaterial(item))
                 {
                     continue;
                 }
@@ -93,7 +93,29 @@ internal static class ZoneMaterialEscrow
             return accepted;
         }
 
-        public AbsorbResult AbsorbUnexpectedInventoryItems(Inventory inventory, Vector3 dropPosition, bool preferInventory)
+        // CFC calls this inside its source/destination transaction. Reject a
+        // short acceptance so its snapshot restores the whole deposit batch.
+        public bool AcceptPulledByPrefab(KeyValuePair<string, int>[] amounts)
+        {
+            Dictionary<string, int> reserved = new(StringComparer.Ordinal);
+            List<(ZoneBlueprintRequirement Requirement, int Amount)> accepted = new();
+            foreach (KeyValuePair<string, int> amount in amounts)
+            {
+                ZoneBlueprintRequirement? requirement = _requirements.FirstOrDefault(row => row.PrefabName == amount.Key);
+                if (requirement == null || amount.Value <= 0) return false;
+                reserved.TryGetValue(requirement.ItemName, out int already);
+                long total = (long)already + amount.Value;
+                if (total > Math.Max(0, requirement.Amount - _getDeposited(requirement.ItemName))) return false;
+                reserved[requirement.ItemName] = (int)total;
+                accepted.Add((requirement, amount.Value));
+            }
+            foreach (var amount in accepted)
+                if (AcceptPulled(amount.Requirement, amount.Amount) != amount.Amount) return false;
+            return true;
+        }
+
+        public AbsorbResult AbsorbUnexpectedInventoryItems(Inventory inventory, Vector3 dropPosition, bool preferInventory,
+            Func<ItemDrop.ItemData, bool>? skip = null, bool exactPrefabs = false)
         {
             if (inventory == null)
             {
@@ -105,6 +127,7 @@ internal static class ZoneMaterialEscrow
             int returnedTotal = 0;
             foreach (ItemDrop.ItemData item in inventory.GetAllItems().ToList())
             {
+                if (skip?.Invoke(item) == true || exactPrefabs && !IsExactMaterial(item)) continue;
                 int beforeStack = item.m_stack;
                 int accepted = AcceptNeededOnly(inventory, item, beforeStack);
                 acceptedTotal += accepted;
@@ -145,6 +168,25 @@ internal static class ZoneMaterialEscrow
 
             return missing;
         }
+
+        public List<ZoneBlueprintRequirement> GetMissingAfterInventory(Inventory inventory, Func<ItemDrop.ItemData, bool> eligible)
+        {
+            List<ZoneBlueprintRequirement> missing = GetMissingRequirements();
+            foreach (ZoneBlueprintRequirement requirement in missing)
+            {
+                int available = 0;
+                foreach (ItemDrop.ItemData item in inventory.GetAllItems())
+                    if (item.m_shared.m_name == requirement.ItemName && item.m_dropPrefab &&
+                        Utils.GetPrefabName(item.m_dropPrefab) == requirement.PrefabName && eligible(item))
+                        available = AddAmountsSaturating(available, item.m_stack);
+                requirement.Amount = Math.Max(0, requirement.Amount - available);
+            }
+            return missing.Where(requirement => requirement.Amount > 0).ToList();
+        }
+
+        private bool IsExactMaterial(ItemDrop.ItemData item) => item?.m_shared != null && item.m_dropPrefab &&
+            _requirementsByItemName.TryGetValue(item.m_shared.m_name, out ZoneBlueprintRequirement requirement) &&
+            Utils.GetPrefabName(item.m_dropPrefab) == requirement.PrefabName;
 
         public string FormatDeposited()
         {

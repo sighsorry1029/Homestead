@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -49,6 +50,7 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
     private string _cachedBlueprintName = "";
     private readonly ZoneBlueprintGhostOwner _ownedPreview = new();
     private float _nextCleanupCheck;
+    private bool _purchaseConfirmInProgress;
 
     internal static void ResetPreviewRestoreCacheForWorldSession()
     {
@@ -193,6 +195,7 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
 
     public bool TryConfirm(Player player)
     {
+        if (CraftFromCompat.IsBlocked(this) && !(CraftFromCompat.IsAvailable && BlueprintConfig.AzuCraftyBoxesPullOnConfirm)) return true;
         if (_nview == null || !_nview.IsValid())
         {
             return true;
@@ -241,10 +244,65 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
             return true;
         }
 
-        if (BlueprintConfig.AzuCraftyBoxesPullOnConfirm)
+        if (_purchaseConfirmInProgress || CraftFromCompat.IsBusy(this))
+        {
+            player.Message(MessageHud.MessageType.Center, HomesteadLocalization.Text("hs_blueprint_confirmation_in_progress"));
+            return true;
+        }
+
+        if (BlueprintConfig.AzuCraftyBoxesPullOnConfirm && CraftFromCompat.IsAvailable)
+        {
+            _purchaseConfirmInProgress = true;
+            HomesteadPlugin.Instance.StartCoroutine(ConfirmPurchaseAfterDeposit(player));
+            return true;
+        }
+        if (BlueprintConfig.AzuCraftyBoxesPullOnConfirm && !CraftFromCompat.IsInstalled)
         {
             TryPullAvailableMaterials(player, "confirm", message: true);
         }
+
+        return ConfirmPurchase(player);
+    }
+
+    private IEnumerator ConfirmPurchaseAfterDeposit(Player player)
+    {
+        ZDO? initial = _nview != null && _nview.IsValid() ? _nview.GetZDO() : null;
+        string listing = initial?.GetString(ListingIdKey, "") ?? "";
+        string offer = initial?.GetString(OfferIdKey, "") ?? "";
+        string price = initial?.GetString(PricePayloadKey, "") ?? "";
+        try
+        {
+            bool finished = false;
+            string status = "unavailable";
+            if (!BeginCraftFromPull(player, "confirm", message: true, (_, result) => { status = result; finished = true; }))
+            {
+                player.Message(MessageHud.MessageType.Center, HomesteadLocalization.Text("hs_blueprint_confirmation_incomplete"));
+                yield break;
+            }
+            while (!finished && this && player && CraftFromCompat.IsBusy(this)) yield return null;
+            if (finished && this && player && _nview && _nview.IsValid() && CraftFromCompat.Succeeded(status) &&
+                _nview.GetZDO().GetString(ListingIdKey, "") == listing && _nview.GetZDO().GetString(OfferIdKey, "") == offer &&
+                _nview.GetZDO().GetString(PricePayloadKey, "") == price) ConfirmPurchase(player);
+        }
+        finally
+        {
+            CraftFromCompat.Cancel(this);
+            _purchaseConfirmInProgress = false;
+        }
+    }
+
+    private bool ConfirmPurchase(Player player)
+    {
+        if (!_nview || !_nview.IsValid() || !IsPurchaseMode()) return true;
+        if (_container != null && _container.GetInventory().NrOfItems() != 0)
+        {
+            player.Message(MessageHud.MessageType.Center, HomesteadLocalization.Text("hs_blueprint_clear_chest_before_confirm"));
+            return true;
+        }
+        ZDO zdo = _nview.GetZDO();
+        string listingId = zdo.GetString(ListingIdKey, "");
+        long buyer = zdo.GetLong(BuyerPlayerIdKey, 0L);
+        if (string.IsNullOrWhiteSpace(listingId) || (buyer != 0L && buyer != player.GetPlayerID())) return true;
 
         if (ZNet.instance != null && ZNet.instance.IsServer())
         {
@@ -263,8 +321,9 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
             return true;
         }
 
-        ZoneBlueprintStore.RequestConfirmPurchase(listingId, GetOfferId(), chestId);
-        player.Message(MessageHud.MessageType.TopLeft, HomesteadLocalization.Text("hs_store_purchase_request_sent"));
+        if (ZoneBlueprintPurchaseHandoff.Begin(this, player))
+            player.Message(MessageHud.MessageType.TopLeft, HomesteadLocalization.Text("hs_store_purchase_request_sent"));
+        else player.Message(MessageHud.MessageType.Center, HomesteadLocalization.Text("hs_blueprint_confirmation_incomplete"));
         return true;
     }
 
@@ -365,11 +424,17 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
 
     public bool CanTakePriceItems(IEnumerable<ZoneBlueprintStorePriceItem> priceItems, out string deposited)
     {
+        deposited = "";
+        ZDO? state = _nview?.GetZDO();
+        if (state == null || !state.IsOwner() || CraftFromCompat.IsBlocked(this) ||
+            ZoneBlueprintPurchaseHandoff.IsFrozen(state) && !ZoneBlueprintPurchaseHandoff.IsApplying(state)) return false;
         return CreatePurchaseReadSession(_nview?.GetZDO(), ZoneMaterialEscrow.ToRequirements(priceItems)).HasAllRequired(out deposited);
     }
 
     internal static bool CanTakePurchasePriceItems(ZDO? zdo, IEnumerable<ZoneBlueprintStorePriceItem> priceItems, out string deposited)
     {
+        deposited = "";
+        if (zdo == null || !zdo.IsOwner() || ZoneBlueprintPurchaseHandoff.IsFrozen(zdo) && !ZoneBlueprintPurchaseHandoff.IsApplying(zdo)) return false;
         return CreatePurchaseReadSession(zdo, ZoneMaterialEscrow.ToRequirements(priceItems)).HasAllRequired(out deposited);
     }
 
@@ -427,6 +492,7 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
 
     public bool TryAcceptPurchaseMaterialFromInventory(Inventory sourceInventory, ItemDrop.ItemData item, int requestedAmount, bool message)
     {
+        if (_nview == null || !_nview.IsValid() || !_nview.IsOwner() || CraftFromCompat.IsBusy(this) || CraftFromCompat.IsBlocked(this)) return false;
         if (!IsPurchaseMode() || _container?.m_inventory == null || sourceInventory == null || item == null || requestedAmount <= 0)
         {
             return false;
@@ -455,7 +521,8 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
 
     public bool TryAcceptAllPurchaseMaterialsFromPlayer(Player player)
     {
-        if (player == null || !IsPurchaseMode() || _container?.m_inventory == null)
+        if (_nview == null || !_nview.IsValid() || !_nview.IsOwner() || CraftFromCompat.IsBusy(this) || CraftFromCompat.IsBlocked(this)) return false;
+        if (player == null || _nview == null || !_nview.IsValid() || !_nview.IsOwner() || !IsPurchaseMode() || _container?.m_inventory == null)
         {
             return false;
         }
@@ -477,6 +544,11 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
 
     public int TryPullAvailableMaterials(Player player, string trigger, bool message)
     {
+        if (CraftFromCompat.IsInstalled)
+        {
+            BeginCraftFromPull(player, trigger, message, (_, _) => { });
+            return 0;
+        }
         if (player == null || !IsPurchaseMode() || _container?.m_inventory == null)
         {
             return 0;
@@ -504,6 +576,39 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
         }
 
         return total;
+    }
+
+    internal bool BeginCraftFromPull(Player player, string trigger, bool message, Action<int, string> completed)
+    {
+        if (!player || !_nview || !_nview.IsValid() || !_container || !IsPurchaseMode()) return false;
+        ZDO zdo = _nview.GetZDO();
+        string listing = zdo.GetString(ListingIdKey, "");
+        string offer = zdo.GetString(OfferIdKey, "");
+        string price = zdo.GetString(PricePayloadKey, "");
+        return CraftFromCompat.Begin(this, player,
+            () => CreatePurchaseEscrow().GetMissingAfterInventory(_container.GetInventory(), CraftFromCompat.IsPlainItem),
+            () => IsPurchaseMode() && _nview.GetZDO().GetString(ListingIdKey, "") == listing &&
+                _nview.GetZDO().GetString(OfferIdKey, "") == offer && _nview.GetZDO().GetString(PricePayloadKey, "") == price &&
+                (trigger == "confirm" ? _purchaseConfirmInProgress : !_purchaseConfirmInProgress),
+            amounts =>
+            {
+                ZoneMaterialEscrow.Session session = CreatePurchaseEscrow();
+                session.AcceptAllNeeded(_container.GetInventory(), item => !CraftFromCompat.IsPlainItem(item), exactPrefabs: true);
+                return session.AcceptPulledByPrefab(amounts);
+            },
+            () => { _hasInventorySignature = false; },
+            (amount, status) =>
+            {
+                if (CraftFromCompat.Succeeded(status))
+                {
+                    _hasInventorySignature = false;
+                    Touch();
+                    if (amount > 0 && message) player.Message(MessageHud.MessageType.TopLeft,
+                        HomesteadLocalization.Format("hs_store_accepted_purchase_materials", amount));
+                }
+                else if (message) player.Message(MessageHud.MessageType.Center, HomesteadLocalization.Text("hs_blueprint_confirmation_incomplete"));
+                completed(amount, status);
+            });
     }
 
     private int AcceptAllPurchaseMaterialsFromInventory(Inventory sourceInventory, Func<ItemDrop.ItemData, bool>? skip = null)
@@ -648,6 +753,7 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
 
     public void DropAllContents()
     {
+        if (ZoneBlueprintPurchaseHandoff.IsFrozen(this) || CraftFromCompat.IsBlocked(this)) return;
         if (IsPurchaseMode())
         {
             List<ZoneBlueprintStorePriceItem> deposited = GetDepositedPriceItems();
@@ -664,6 +770,7 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
 
     internal void RefundPurchaseDepositsBeforeDestroy(string source)
     {
+        if (CraftFromCompat.IsBlocked(this) || ZoneBlueprintPurchaseHandoff.IsFrozen(this)) return;
         if (!IsPurchaseMode() ||
             _nview == null ||
             !_nview.IsValid() ||
@@ -746,6 +853,7 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
 
     public void DestroyChest()
     {
+        if (ZoneBlueprintPurchaseHandoff.IsFrozen(this) && !ZoneBlueprintPurchaseHandoff.IsApplying(_nview?.GetZDO())) return;
         ReleaseAzuCraftyBoxesContainer("StoreChest.DestroyChest");
         if (_nview != null && _nview.IsValid())
         {
@@ -763,6 +871,7 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
 
     private void Tick()
     {
+        if (CraftFromCompat.IsBusy(this) || CraftFromCompat.IsBlocked(this)) return;
         if (_nview == null || !_nview.IsValid())
         {
             return;
@@ -1281,7 +1390,7 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
 
     private void AbsorbPurchaseInventoryMaterials()
     {
-        if (_container?.m_inventory == null)
+        if (_container?.m_inventory == null || CraftFromCompat.IsBusy(this) || CraftFromCompat.IsBlocked(this))
         {
             return;
         }
@@ -1292,7 +1401,9 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
         }
 
         ZoneMaterialEscrow.AbsorbResult result = CreatePurchaseEscrow()
-            .AbsorbUnexpectedInventoryItems(_container.m_inventory, transform.position, preferInventory: false);
+            .AbsorbUnexpectedInventoryItems(_container.m_inventory, transform.position, preferInventory: false,
+                skip: CraftFromCompat.IsAvailable ? item => !CraftFromCompat.IsPlainItem(item) : null,
+                exactPrefabs: CraftFromCompat.IsAvailable);
 
         if (result.Changed)
         {
@@ -1333,6 +1444,8 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
 
     private void AddPurchaseDeposit(ZoneBlueprintRequirement requirement, int amount)
     {
+        if (_nview == null || !_nview.IsValid() || !_nview.IsOwner() || CraftFromCompat.IsBlocked(this))
+            throw new InvalidOperationException("Purchase material ledger lost authority.");
         if (amount <= 0)
         {
             return;
@@ -1397,6 +1510,7 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
 
     private void OnDestroy()
     {
+        CraftFromCompat.Cancel(this);
         ReleaseAzuCraftyBoxesContainer("StoreChest.OnDestroy");
         ZDO? zdo = _nview != null && _nview.IsValid() ? _nview.GetZDO() : null;
         if (zdo != null)

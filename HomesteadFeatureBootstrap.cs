@@ -38,12 +38,14 @@ internal static class HomesteadFeatureBootstrap
         ZoneBuildCameraFirstPersonCompat.Initialize(logger, harmony);
         VeiledRecipesCompat.Initialize(logger);
         AzuCraftyBoxesCompat.Initialize(logger, harmony);
+        CraftFromCompat.Initialize(logger);
         ZoneWorldEditTerrainCompat.Initialize(logger, harmony);
     }
 
     private static void RegisterSessionResetters()
     {
         ZoneSessionResetRegistry.Register("Homestead input", HomesteadUi.ResetInput);
+        ZoneSessionResetRegistry.Register("Blueprint material requests", CraftFromCompat.Reset);
         ZoneSessionResetRegistry.Register("Icon render queue", HomesteadIconRenderer.Instance.Shutdown);
         ZoneSessionResetRegistry.Register("Blueprint RPC queue", ZoneBlueprintNetworkPayload.ResetForWorldSession);
         ZoneSessionResetRegistry.Register("Blueprint plan ghost cleanup", ZoneBlueprintCommands.ResetForWorldSession);
@@ -75,6 +77,7 @@ internal static class HomesteadFeatureBootstrap
         ZoneBlueprintSaveToolMenu.Update();
         ZoneBlueprintPlanRpc.Update();
         ZoneBlueprintStore.Update();
+        ZoneBlueprintPurchaseHandoff.Update();
         ZoneBuildCamera.Update();
         ZoneGridSnap.Update();
         ZoneDvergrCirclet.Update();
@@ -85,6 +88,8 @@ internal static class HomesteadFeatureBootstrap
     public static void Shutdown()
     {
         ZoneSessionResetRegistry.ResetForWorldSession("shutdown");
+        CraftFromCompat.Shutdown();
+        ZoneBlueprintPurchaseHandoff.Reset();
         ZoneBuildCameraFirstPersonCompat.Shutdown();
         PlantEasilyCompat.Shutdown();
         InfinityHammerCompat.Shutdown();

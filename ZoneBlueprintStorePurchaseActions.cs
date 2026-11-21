@@ -174,6 +174,10 @@ internal static class ZoneBlueprintStorePurchaseAction
             return HomesteadCommandResult.Fail(HomesteadLocalization.Text("hs_store_purchase_chest_missing_nearby"));
         }
 
+        if (chestZdo == null || !chestZdo.IsOwner() || requesterPeer != 0L && !ZoneBlueprintPurchaseHandoff.IsApplying(chestZdo) ||
+            ZoneBlueprintPurchaseHandoff.IsFrozen(chestZdo) && !ZoneBlueprintPurchaseHandoff.IsApplying(chestZdo))
+            return HomesteadCommandResult.Fail(HomesteadLocalization.Text("hs_blueprint_confirmation_incomplete"));
+
         List<ZoneBlueprintStorePriceItem> priceItems = ZoneBlueprintStorePrices.GetListingPriceItems(listing);
         ZoneBlueprintStoreOffer? offer = null;
         if (!string.IsNullOrWhiteSpace(offerId))
@@ -225,6 +229,9 @@ internal static class ZoneBlueprintStorePurchaseAction
                 BlueprintEncoding = ZoneBlueprintNetworkPayload.GzipEncoding,
                 BlueprintPayload = purchasePayload
             });
+
+        if (ZoneBlueprintPurchaseHandoff.IsApplying(chestZdo) && !ZoneBlueprintPurchaseHandoff.CanDeliverOutcome(preparedPurchaseResponse))
+            return HomesteadCommandResult.Fail(HomesteadLocalization.Text("hs_blueprint_confirmation_incomplete"));
 
         hasPrice = chest != null
             ? chest.CanTakePriceItems(priceItems, out deposited)

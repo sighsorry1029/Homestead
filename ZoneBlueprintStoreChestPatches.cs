@@ -258,12 +258,18 @@ internal static class ZoneBlueprintStorePayoutInventorySelectedPatch
 [HarmonyPatch(typeof(Container), nameof(Container.Interact))]
 internal static class ZoneBlueprintStoreChestContainerPatch
 {
-    private static bool Prefix(Container __instance, Humanoid character, bool hold, ref bool __result)
+    private static bool Prefix(Container __instance, Humanoid character, bool hold, bool alt, ref bool __result)
     {
         if (hold || character is not Player player)
         {
             return true;
         }
+
+        if (CraftFromCompat.IsResumingOpen(__instance)) return true;
+        if (CraftFromCompat.IsBusy(__instance)) { __result = true; return false; }
+        if (CraftFromCompat.IsBlocked(__instance) &&
+            !(CraftFromCompat.IsAvailable && BlueprintConfig.AzuCraftyBoxesPullOnOpen))
+        { __result = true; return false; }
 
         if (ZoneBlueprintPlanAnchor.TryGetAnchor(__instance, out ZoneBlueprintPlanAnchor anchor))
         {
@@ -276,6 +282,16 @@ internal static class ZoneBlueprintStoreChestContainerPatch
 
             if (BlueprintConfig.AzuCraftyBoxesPullOnOpen)
             {
+                if (CraftFromCompat.IsInstalled)
+                {
+                    if (!CraftFromCompat.IsAvailable) return true;
+                    anchor.BeginCraftFromPull(player, "open", message: true, (_, status) =>
+                    {
+                        if (CraftFromCompat.Succeeded(status)) CraftFromCompat.ResumeOpen(__instance, player, alt);
+                    });
+                    __result = true;
+                    return false;
+                }
                 anchor.TryPullAvailableMaterials(player, "open", message: true);
             }
 
@@ -305,6 +321,16 @@ internal static class ZoneBlueprintStoreChestContainerPatch
 
         if (chest.IsPurchaseChest() && BlueprintConfig.AzuCraftyBoxesPullOnOpen)
         {
+            if (CraftFromCompat.IsInstalled)
+            {
+                if (!CraftFromCompat.IsAvailable) return true;
+                chest.BeginCraftFromPull(player, "open", message: true, (_, status) =>
+                {
+                    if (CraftFromCompat.Succeeded(status)) CraftFromCompat.ResumeOpen(__instance, player, alt);
+                });
+                __result = true;
+                return false;
+            }
             chest.TryPullAvailableMaterials(player, "open", message: true);
         }
 

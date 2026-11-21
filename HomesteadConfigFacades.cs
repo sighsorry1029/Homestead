@@ -320,7 +320,7 @@ internal static class BlueprintConfig
             "AzuCraftyBoxes Pull Mode",
             BlueprintAzuCraftyBoxesPullMode.ConfirmOnly,
             new ConfigDescription(
-                "If AzuCraftyBoxes is installed, pulls missing blueprint materials from nearby allowed containers. ConfirmOnly pulls when confirming the blueprint. OpenAndConfirm also pulls before opening the blueprint chest.",
+                "Pulls missing blueprint materials from allowed nearby containers using CraftFrom when installed, otherwise AzuCraftyBoxes. ConfirmOnly pulls when confirming the blueprint. OpenAndConfirm also pulls before opening the blueprint chest. The existing setting name is retained to preserve saved preferences.",
                 null,
                 new ConfigurationManagerAttributes { Order = 940 }));
         _terrainSupportContactTolerance = plugin.config(
