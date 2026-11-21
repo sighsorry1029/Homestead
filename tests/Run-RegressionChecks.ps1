@@ -132,17 +132,17 @@ foreach ($language in @('English', 'Korean')) {
 }
 Write-Output 'PASS: embedded blueprint and localization resources'
 
-# Exercise the actual circlet update prefix with controlled Unity/input doubles.
+# Exercise the actual circlet update body with controlled Unity/input doubles.
 # Only nullable/out-variable syntax is lowered for Windows PowerShell's compiler;
 # production branch order, cleanup, synchronization and UI checks stay intact.
 $circletSource = Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'ZoneDvergrCirclet.cs')
 $updateMatches = [regex]::Matches($circletSource,
-    '(?s)internal static void Update\(\)\s*\{.*?if \(ShouldBlockInput\(\)\)\s*\{\s*return;\s*\}')
-Assert-True ($updateMatches.Count -eq 1) 'Circlet update must defer its input check until after the existing guards.'
-$updatePrefix = $updateMatches[0].Value.Replace('ItemDrop.ItemData?', 'ItemDrop.ItemData')
-$updatePrefix = $updatePrefix.Replace('out ItemDrop.ItemData equipped', 'out equipped').Replace('item!;', 'item;')
-$updatePrefix = $updatePrefix.Replace('bool active = Active;', 'ItemDrop.ItemData equipped; bool active = Active;')
-Assert-True ([regex]::Matches($updatePrefix, 'ShouldBlockInput\(').Count -eq 1) 'Circlet input must not be queried early or more than once.'
+    '(?s)internal static void Update\(\)\s*\{.*?\r?\n    \}(?=\s*private static bool Active)')
+Assert-True ($updateMatches.Count -eq 1) 'Circlet update body could not be located.'
+$updateBody = $updateMatches[0].Value.Replace('ItemDrop.ItemData?', 'ItemDrop.ItemData')
+$updateBody = $updateBody.Replace('out ItemDrop.ItemData equipped', 'out equipped').Replace('item!;', 'item;')
+$updateBody = $updateBody.Replace('bool active = Active;', 'ItemDrop.ItemData equipped; bool active = Active;')
+Assert-True ([regex]::Matches($updateBody, 'ShouldBlockInput\(').Count -eq 1) 'Circlet input must not be queried early or more than once.'
 $probeSource = @"
 using System;
 using System.Collections.Generic;
@@ -150,15 +150,25 @@ public static class HomesteadCircletInputProbe
 {
     public static readonly List<string> Calls = new List<string>();
     public static bool Active, HasItem, ValidItem, BlockInput;
+    public static bool Toggle;
+    public static int ArrowMask;
+    public static string SavedState;
+    private enum KeyCode { UpArrow = 1, DownArrow = 2, RightArrow = 4, LeftArrow = 8 }
+    private static class DvergrCircletConfig { internal const int ToggleLightHotkey = 0; }
     public sealed class Player
     {
         public static Player m_localPlayer;
         public bool Dead;
         public bool IsDead() { return Dead; }
+        public object GetInventory() { return this; }
         public static implicit operator bool(Player player) { return player != null; }
     }
     private static class ItemDrop { internal sealed class ItemData { } }
-    private sealed class CircletState { }
+    private sealed class CircletState
+    {
+        internal bool LightOn = true;
+        internal float Intensity = 1f, Range = 1f;
+    }
     private static bool TryGetEquippedDvergrCirclet(Player player, out ItemDrop.ItemData item)
     {
         item = HasItem ? new ItemDrop.ItemData() : null;
@@ -174,12 +184,29 @@ public static class HomesteadCircletInputProbe
     private static void PublishLocalCircletState(Player player, ItemDrop.ItemData item, CircletState state)
     { Calls.Add(item == null ? "clear" : "publish"); }
     private static bool ShouldBlockInput() { Calls.Add("ui"); return BlockInput; }
-    $updatePrefix
-        Calls.Add("hotkeys");
+    private static bool IsShortcutDownLenient(int shortcut) { Calls.Add("toggle"); return Toggle; }
+    private static bool TryAdjustHotkey(KeyCode key, CircletState state, float intensityDelta, float rangeDelta)
+    {
+        Calls.Add(key.ToString());
+        if ((ArrowMask & (int)key) == 0) return false;
+        state.Intensity += intensityDelta;
+        state.Range += rangeDelta;
+        return true;
     }
+    private static void SaveState(ItemDrop.ItemData item, CircletState state)
+    {
+        Calls.Add("save");
+        SavedState = state.LightOn + ":" + state.Intensity + ":" + state.Range;
+    }
+    private static class HomesteadGameAccess
+    {
+        internal static void InventoryChanged(object inventory) { Calls.Add("inventory"); }
+    }
+    private static void ShowStateHud(CircletState state) { Calls.Add("hud"); }
+    $updateBody
     public static string Run(bool active, bool playerPresent, bool dead, bool hasItem, bool validItem, bool blocked)
     {
-        Calls.Clear(); Active = active; HasItem = hasItem; ValidItem = validItem; BlockInput = blocked;
+        Calls.Clear(); SavedState = ""; Active = active; HasItem = hasItem; ValidItem = validItem; BlockInput = blocked;
         Player.m_localPlayer = playerPresent ? new Player { Dead = dead } : null;
         Update();
         return string.Join(",", Calls.ToArray());
@@ -194,7 +221,7 @@ $circletCases = @(
     @{ Name = 'unequipped'; Args = @($true, $true, $false, $false, $true, $false); Expected = 'clear,cleanup' },
     @{ Name = 'invalid item'; Args = @($true, $true, $false, $true, $false, $false); Expected = 'clear,cleanup' },
     @{ Name = 'UI open'; Args = @($true, $true, $false, $true, $true, $true); Expected = 'load,visual,publish,ui' },
-    @{ Name = 'gameplay'; Args = @($true, $true, $false, $true, $true, $false); Expected = 'load,visual,publish,ui,hotkeys' }
+    @{ Name = 'gameplay without input'; Args = @($true, $true, $false, $true, $true, $false); Expected = 'load,visual,publish,ui,toggle,UpArrow,DownArrow,RightArrow,LeftArrow' }
 )
 foreach ($case in $circletCases) {
     $a = $case.Args
@@ -202,4 +229,23 @@ foreach ($case in $circletCases) {
     Assert-True ($actual -ceq $case.Expected) "Circlet guard/cleanup/sync order changed for $($case.Name): $actual"
 }
 Write-Output 'PASS: seven circlet input contexts, no premature UI access, and preserved cleanup/visual/sync order'
+$circletActions = @(
+    @{ Name = 'toggle'; Toggle = $true; Arrows = 0; Blocked = $false; Queries = 'toggle'; Saved = 'False:1:1' },
+    @{ Name = 'toggle takes precedence over arrows'; Toggle = $true; Arrows = 15; Blocked = $false; Queries = 'toggle'; Saved = 'False:1:1' },
+    @{ Name = 'intensity up takes precedence'; Toggle = $false; Arrows = 15; Blocked = $false; Queries = 'toggle,UpArrow'; Saved = 'True:2:1' },
+    @{ Name = 'intensity down'; Toggle = $false; Arrows = 2; Blocked = $false; Queries = 'toggle,UpArrow,DownArrow'; Saved = 'True:0:1' },
+    @{ Name = 'range up'; Toggle = $false; Arrows = 4; Blocked = $false; Queries = 'toggle,UpArrow,DownArrow,RightArrow'; Saved = 'True:1:2' },
+    @{ Name = 'range down'; Toggle = $false; Arrows = 8; Blocked = $false; Queries = 'toggle,UpArrow,DownArrow,RightArrow,LeftArrow'; Saved = 'True:1:0' },
+    @{ Name = 'UI blocks all actions'; Toggle = $true; Arrows = 15; Blocked = $true; Queries = ''; Saved = '' }
+)
+foreach ($case in $circletActions) {
+    [HomesteadCircletInputProbe]::Toggle = $case.Toggle
+    [HomesteadCircletInputProbe]::ArrowMask = $case.Arrows
+    $actual = [HomesteadCircletInputProbe]::Run($true, $true, $false, $true, $true, $case.Blocked)
+    $expected = 'load,visual,publish,ui'
+    if (-not $case.Blocked) { $expected += ',' + $case.Queries + ',save,inventory,visual,publish,hud' }
+    Assert-True ($actual -ceq $expected) "Circlet action order/count changed for $($case.Name): $actual"
+    Assert-True ([HomesteadCircletInputProbe]::SavedState -ceq $case.Saved) "Circlet persisted state changed for $($case.Name)"
+}
+Write-Output 'PASS: seven circlet action cases, toggle/arrow priority, and one ordered save/notify/visual/sync/HUD sequence'
 Write-Output 'Regression checks passed. Unity and multiplayer behavior require in-game validation.'

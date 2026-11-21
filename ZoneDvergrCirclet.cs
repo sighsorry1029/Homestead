@@ -88,25 +88,20 @@ internal static partial class ZoneDvergrCirclet
         if (IsShortcutDownLenient(DvergrCircletConfig.ToggleLightHotkey))
         {
             state.LightOn = !state.LightOn;
-            SaveState(dvergrItem, state);
-            HomesteadGameAccess.InventoryChanged(player.GetInventory());
-            EnsureLocalCircletVisual(player, dvergrItem, state);
-            PublishLocalCircletState(player, dvergrItem, state);
-            ShowStateHud(state);
+        }
+        else if (!(TryAdjustHotkey(KeyCode.UpArrow, state, intensityDelta: 1f, rangeDelta: 0f) ||
+            TryAdjustHotkey(KeyCode.DownArrow, state, intensityDelta: -1f, rangeDelta: 0f) ||
+            TryAdjustHotkey(KeyCode.RightArrow, state, intensityDelta: 0f, rangeDelta: 1f) ||
+            TryAdjustHotkey(KeyCode.LeftArrow, state, intensityDelta: 0f, rangeDelta: -1f)))
+        {
             return;
         }
 
-        if (TryAdjustHotkey(KeyCode.UpArrow, state, intensityDelta: 1f, rangeDelta: 0f) ||
-            TryAdjustHotkey(KeyCode.DownArrow, state, intensityDelta: -1f, rangeDelta: 0f) ||
-            TryAdjustHotkey(KeyCode.RightArrow, state, intensityDelta: 0f, rangeDelta: 1f) ||
-            TryAdjustHotkey(KeyCode.LeftArrow, state, intensityDelta: 0f, rangeDelta: -1f))
-        {
-            SaveState(dvergrItem, state);
-            HomesteadGameAccess.InventoryChanged(player.GetInventory());
-            EnsureLocalCircletVisual(player, dvergrItem, state);
-            PublishLocalCircletState(player, dvergrItem, state);
-            ShowStateHud(state);
-        }
+        SaveState(dvergrItem, state);
+        HomesteadGameAccess.InventoryChanged(player.GetInventory());
+        EnsureLocalCircletVisual(player, dvergrItem, state);
+        PublishLocalCircletState(player, dvergrItem, state);
+        ShowStateHud(state);
     }
 
     private static bool Active
