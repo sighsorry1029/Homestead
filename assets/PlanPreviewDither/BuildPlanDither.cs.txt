@@ -1,0 +1,45 @@
+using System;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.Rendering;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+public static class BuildPlanDither
+{
+    public static void Run()
+    {
+        var target = EditorUserBuildSettings.activeBuildTarget;
+        GraphicsDeviceType[] apis;
+        switch (target)
+        {
+            case BuildTarget.StandaloneWindows64:
+                apis = new[] { GraphicsDeviceType.Direct3D11, GraphicsDeviceType.Direct3D12, GraphicsDeviceType.Vulkan, GraphicsDeviceType.OpenGLCore };
+                break;
+            case BuildTarget.StandaloneLinux64:
+                apis = new[] { GraphicsDeviceType.Vulkan, GraphicsDeviceType.OpenGLCore };
+                break;
+            case BuildTarget.StandaloneOSX:
+                apis = new[] { GraphicsDeviceType.Metal };
+                break;
+            default: throw new InvalidOperationException("Unexpected target " + target);
+        }
+        PlayerSettings.SetUseDefaultGraphicsAPIs(target, false);
+        PlayerSettings.SetGraphicsAPIs(target, apis);
+        var graphics = new SerializedObject(GraphicsSettings.GetGraphicsSettings());
+        graphics.FindProperty("m_FogStripping").intValue = 1;
+        foreach (string mode in new[] { "Linear", "Exp", "Exp2" })
+            graphics.FindProperty("m_FogKeep" + mode).boolValue = true;
+        graphics.ApplyModifiedPropertiesWithoutUndo();
+        AssetDatabase.SaveAssets();
+        const string path = "Assets/PlanPreviewDither.shader";
+        var spec = new AssetBundleBuild { assetBundleName = "plandither", assetNames = new[] { path } };
+        var dir = Path.Combine(Directory.GetParent(Application.dataPath).FullName, target.ToString());
+        Directory.CreateDirectory(dir);
+        var manifest = BuildPipeline.BuildAssetBundles(dir, new[] { spec }, BuildAssetBundleOptions.ChunkBasedCompression, target);
+        var errors = ShaderUtil.GetShaderMessages(AssetDatabase.LoadAssetAtPath<Shader>(path))
+            .Where(e => e.severity == ShaderCompilerMessageSeverity.Error).ToArray();
+        if (!manifest || errors.Length != 0) throw new Exception("Plan shader build failed: " + string.Join("\n", errors.Select(e => e.message)));
+    }
+}

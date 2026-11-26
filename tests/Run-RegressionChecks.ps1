@@ -131,6 +131,15 @@ foreach ($language in @('English', 'Korean')) {
     Assert-True ($resources -ccontains "Homestead.translations.$language.yml") "Embedded translation missing: $language"
 }
 Write-Output 'PASS: embedded blueprint and localization resources'
+foreach ($target in @('StandaloneWindows64', 'StandaloneLinux64', 'StandaloneOSX')) {
+    $bundle = $assembly.GetManifestResourceStream("Homestead.PlanPreview.$target.bundle")
+    Assert-True ($null -ne $bundle) "Missing plan preview shader bundle for $target"
+    try {
+        $expected = (Get-FileHash -LiteralPath (Join-Path $projectRoot "assets/PlanPreviewDither/Bundles/$target.bundle")).Hash
+        Assert-True ((Get-FileHash -InputStream $bundle).Hash -eq $expected) "Plan preview shader bundle mismatch for $target"
+    } finally { $bundle.Dispose() }
+}
+Write-Output 'PASS: all three platform shader bundles in the final DLL match the built assets'
 
 # Exercise the actual circlet update body with controlled Unity/input doubles.
 # Only nullable/out-variable syntax is lowered for Windows PowerShell's compiler;

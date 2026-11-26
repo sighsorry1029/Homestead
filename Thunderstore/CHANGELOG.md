@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.8
+
+- Added client-only `Plan Preview Mesh Merge`, enabled by default, to combine eligible construction and Blueprint Store preview meshes in spatial groups. Material deposits update the affected groups without recreating the entire preview; disabling the setting restores individual rendering.
+- Replaced `Preview Ghost Color` with `Preview Ghost Alpha`, defaulting to 0.8. Eligible unfinished construction pieces use depth-writing dithered transparency when mesh merging is enabled, while funded pieces retain their original materials. Store and crafting-station previews use full opacity.
+- Added shader bundles for Windows, Linux and macOS, with a transparent-material fallback when the dither shader is unavailable.
+- Added the configured look-at lock shortcut to the active Build Camera HUD and changed the default Grid Snap shortcut to F3. Existing saved Grid Snap bindings remain unchanged.
+- Excluded Homestead tools, blueprint pieces and chests from the InventorySlots Codex when its exclusion API is available.
+- Added optional CraftFrom material collection with priority over AzuCraftyBoxes, retaining per-source withdrawal, rollback and blueprint-container protection.
+- Added recovery for paid Blueprint Store purchases that could not be saved locally, including reconnecting to the same world, without charging again. Hardened restoration of purchase records when ZDO data changes during rollback.
+- Restored the original player eye origin when a patched Build Camera action throws, and consolidated blueprint decoding, chest activity tracking and circlet input updates while preserving their existing policies.
+
 ## 1.3.7
 
 - Changed blueprint confirmation in vanilla Hammer mode / No Build Cost to skip recipe discovery and crafting station requirements with `Alt + E`. Station previews around the blueprint chest remain visible; DLC requirements, ward access, building limits and Blueprint Store prices are preserved.

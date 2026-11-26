@@ -14,6 +14,7 @@ internal static class InventorySlotsCompat
 
     private static bool _initialized;
     private static bool _loaded;
+    private static Action<GameObject>? _excludePrefabFromCodex;
     private static MethodInfo? _tryGetCustomEquippedItemMethod;
     private static MethodInfo? _tryGetCustomEquipmentVisualRootsMethod;
 
@@ -76,6 +77,20 @@ internal static class InventorySlotsCompat
         }
     }
 
+    internal static void ExcludePrefabFromCodex(GameObject prefab)
+    {
+        EnsureInitialized();
+        try
+        {
+            _excludePrefabFromCodex?.Invoke(prefab);
+        }
+        catch (Exception ex)
+        {
+            _excludePrefabFromCodex = null;
+            HomesteadPlugin.HomesteadLogger.LogWarning($"Could not exclude '{prefab.name}' from the InventorySlots Codex: {ex.Message}");
+        }
+    }
+
     public static void ResetForWorldSession()
     {
         if (!_loaded)
@@ -101,6 +116,9 @@ internal static class InventorySlotsCompat
 
         Assembly? assembly = pluginInfo.Instance?.GetType().Assembly;
         Type? apiType = assembly?.GetType(ApiTypeName, throwOnError: false);
+        MethodInfo? exclude = apiType?.GetMethod("ExcludePrefabFromCodex", PublicStaticFlags, null, new[] { typeof(GameObject) }, null);
+        if (exclude?.ReturnType == typeof(void))
+            _excludePrefabFromCodex = Delegate.CreateDelegate(typeof(Action<GameObject>), exclude, false) as Action<GameObject>;
         _tryGetCustomEquippedItemMethod = apiType?.GetMethod("TryGetCustomEquippedItem", PublicStaticFlags);
         _tryGetCustomEquipmentVisualRootsMethod = apiType?.GetMethod("TryGetCustomEquipmentVisualRoots", PublicStaticFlags);
         _loaded = _tryGetCustomEquippedItemMethod != null && _tryGetCustomEquipmentVisualRootsMethod != null;

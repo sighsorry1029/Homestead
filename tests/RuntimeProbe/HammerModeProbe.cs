@@ -61,14 +61,19 @@ public sealed partial class Probe
         object[] args = { "" };
         return ((IEnumerable)HammerInvoke(anchor, "GetReadyEntryIndices", args)).Cast<object>().Count();
     }
+    private static GameObject HammerPlanVisualRoot(Component anchor)
+    {
+        object ghost = anchor.GetType().GetField("_previewGhost", Any).GetValue(anchor);
+        return (GameObject)ghost.GetType().GetProperty("Root", Any).GetValue(ghost);
+    }
     private bool HammerPreviewHasPendingMaterial(Component anchor)
     {
         HammerInvoke(anchor, "UpdatePreview");
-        object ghost = anchor.GetType().GetField("_previewGhost", Any).GetValue(anchor);
-        GameObject root = (GameObject)ghost.GetType().GetProperty("Root", Any).GetValue(ghost);
+        GameObject root = HammerPlanVisualRoot(anchor);
         Check(root && root.transform.childCount == 1 && root.GetComponentsInChildren<Renderer>(true).Length > 0,
             "blueprint preview contains the original floor mesh");
-        return root.transform.GetChild(0).GetComponent(HammerType("ZoneBlueprintGhostOwner+ZoneBlueprintGhostMaterialSet")) != null;
+        return root.GetComponentsInChildren<Renderer>(true).Any(renderer => renderer.enabled &&
+            renderer.sharedMaterials.Any(material => material != null && material.renderQueue == (int)UnityEngine.Rendering.RenderQueue.Transparent));
     }
     private void CheckHammerStationPreview(Component anchor, string context)
     {
@@ -77,6 +82,9 @@ public sealed partial class Probe
         GameObject root = (GameObject)ghost.GetType().GetProperty("Root", Any).GetValue(ghost);
         Check(root && root.transform.childCount > 0 && root.GetComponentsInChildren<Renderer>(true).Length > 0,
             context + " retains the required station mesh visual");
+        Check(root.GetComponentsInChildren<Renderer>(true).SelectMany(r => r.sharedMaterials)
+                .All(m => m && m.color.Equals(Color.white)),
+            context + " displays the station at full white independently of pending-piece alpha");
         Check(root.GetComponentsInChildren<CraftingStation>(true).Length == 0 &&
             root.transform.Cast<Transform>().All(child =>
                 Vector2.Distance(new Vector2(child.position.x, child.position.z),
@@ -151,7 +159,7 @@ public sealed partial class Probe
         {
             ConfigEntryBase setting = (ConfigEntryBase)HammerType("BlueprintConfig").GetField(field, Any).GetValue(null);
             if (!settings.ContainsKey(setting)) settings.Add(setting, setting.BoxedValue);
-            setting.BoxedValue = Enum.Parse(setting.SettingType, value);
+            setting.SetSerializedValue(value);
         }
         try
         {
@@ -159,6 +167,7 @@ public sealed partial class Probe
             if (player) debug.SetValue(player, false);
             foreach (GlobalKeys key in keys.Keys) HammerSetKey(key, false);
             SetSetting("_terrainSupport", "Off");
+            SetSetting("_planPreviewMeshMerge", "Off");
             SetSetting("_azuCraftyBoxesPullMode", "OpenAndConfirm");
             Piece floor = ZNetScene.instance.GetPrefab("wood_floor").GetComponent<Piece>();
             Check(floor && floor.m_resources.Sum(r => r.m_amount) > 1, "Hammer fixture uses original registered floor recipe");
@@ -222,6 +231,26 @@ public sealed partial class Probe
             if (player)
             {
                 Check(HammerPreviewHasPendingMaterial(anchor), "incomplete normal blueprint keeps its pending mesh material");
+                GameObject transparentRoot = HammerPlanVisualRoot(anchor);
+                Renderer floorRenderer = transparentRoot.GetComponentsInChildren<Renderer>(true).First(r => r.enabled);
+                Material[] originalGhosts = floorRenderer.sharedMaterials;
+                SetSetting("_previewGhostAlpha", "0.3");
+                SetSetting("_planPreviewMeshMerge", "On");
+                HammerInvoke(anchor, "UpdatePreview");
+                Material dithered = transparentRoot.GetComponentsInChildren<Renderer>(true).Where(r => r.enabled)
+                    .SelectMany(r => r.sharedMaterials).FirstOrDefault(m => m && m.shader.name == "Homestead/PlanPreviewDither");
+                Check(HammerPlanVisualRoot(anchor) == transparentRoot && dithered && dithered.color == new Color(1f, 1f, 1f, 0.3f),
+                    "enabling merge shows the unfunded floor with the selected dotted opacity");
+                SetSetting("_previewGhostAlpha", "0.6");
+                HammerInvoke(anchor, "UpdatePreview");
+                Check(dithered.color == new Color(1f, 1f, 1f, 0.6f),
+                    "live alpha updates the existing dotted material");
+                SetSetting("_planPreviewMeshMerge", "Off");
+                Check(HammerPreviewHasPendingMaterial(anchor) && HammerPlanVisualRoot(anchor) == transparentRoot &&
+                      floorRenderer.sharedMaterials.SequenceEqual(originalGhosts) &&
+                      originalGhosts.All(m => m.color == new Color(1f, 1f, 1f, 0.6f)) &&
+                      chestZdo.GetString("hs_plan_refund_payload", "") == depositedPayload,
+                    "disabling merge restores the original transparent slots with the new alpha and preserves the deposit");
                 CheckHammerStationPreview(anchor, "normal plan");
             }
             HammerSetKey(GlobalKeys.NoBuildCost, true);
@@ -238,11 +267,16 @@ public sealed partial class Probe
                     HammerPreviewHasPendingMaterial(anchor), "personal debug no-cost also preserves the old material-progress visual");
                 debug.SetValue(player, false);
             }
+            GameObject pendingRoot = player ? HammerPlanVisualRoot(anchor) : null;
             Check((int)HammerInvoke(anchor, "AcceptMaterialFromInventory", source, wood, woodCost - 1) == woodCost - 1 &&
                 source.CountItems("$item_wood") == 3, "Hammer mode still accepts individual materials normally");
             Check(Total(HammerInvoke(anchor, "GetMissingRequirementList")) == 0 && HammerReadyCount(anchor) == 1,
                 "deposits advance the Hammer preview to its original material-ready state");
-            if (player) Check(!HammerPreviewHasPendingMaterial(anchor), "fully funded Hammer preview uses the normal mesh material");
+            if (player)
+            {
+                Check(!HammerPreviewHasPendingMaterial(anchor), "fully funded Hammer preview uses the normal mesh material");
+                Check(pendingRoot && HammerPlanVisualRoot(anchor) == pendingRoot, "funding the last piece preserves the existing preview root");
+            }
 
             // Original successful settlement consumes deposits, even in a free world.
             ItemDrop[] beforeConsumed = FindObjectsByType<ItemDrop>(FindObjectsSortMode.None);

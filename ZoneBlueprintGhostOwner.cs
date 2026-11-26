@@ -13,17 +13,11 @@ internal sealed class ZoneBlueprintGhostOwner
 
     public bool HasRoot => Root != null && Root;
 
-    public GameObject CreateBlueprint(ZoneBlueprintFile blueprint, string objectName, Vector3 position, Quaternion rotation, Transform? parent = null)
+    public void CreateStorePreview(ZoneBlueprintFile blueprint, string objectName, Vector3 position, Quaternion rotation)
     {
         Destroy();
-        Root = ZoneBlueprintVisuals.CreateBlueprintVisualRoot(blueprint, objectName);
+        Root = ZoneBlueprintPlanPreview.CreateStorePreview(blueprint, objectName, moving: false);
         SetTransform(position, rotation);
-        if (parent != null)
-        {
-            Root.transform.SetParent(parent, true);
-        }
-
-        return Root;
     }
 
     public GameObject CreateEmpty(string objectName)
@@ -65,15 +59,6 @@ internal sealed class ZoneBlueprintGhostOwner
         return Material;
     }
 
-    public void UpdateMaterialColor(Color color)
-    {
-        UpdateMaterialColor(Root, color);
-        if (Material != null)
-        {
-            Material.color = color;
-        }
-    }
-
     public void Destroy()
     {
         if (Root != null && Root)
@@ -109,20 +94,7 @@ internal sealed class ZoneBlueprintGhostOwner
         return materialSet.Apply(color);
     }
 
-    public static void UpdateMaterialColor(GameObject? root, Color color)
-    {
-        if (root == null)
-        {
-            return;
-        }
-
-        foreach (ZoneBlueprintGhostMaterialSet materialSet in root.GetComponentsInChildren<ZoneBlueprintGhostMaterialSet>(true))
-        {
-            materialSet.UpdateColor(color);
-        }
-    }
-
-    private static Material CreateGhostMaterial(Material? source, Color color)
+    internal static Material CreateGhostMaterial(Material? source, Color color)
     {
         Shader shader = Shader.Find("Standard") ?? Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Transparent") ?? Shader.Find("Unlit/Texture") ?? Shader.Find("Unlit/Color");
         Material material = new(shader)
@@ -131,16 +103,7 @@ internal sealed class ZoneBlueprintGhostOwner
             color = color
         };
 
-        Texture? mainTexture = GetTexture(source, "_MainTex") ??
-                               GetTexture(source, "_BaseMap") ??
-                               GetTexture(source, "_MainTexture") ??
-                               GetTexture(source, "_DiffuseTex");
-        if (mainTexture != null && material.HasProperty("_MainTex"))
-        {
-            material.SetTexture("_MainTex", mainTexture);
-            CopyTextureTransform(source, material, "_MainTex");
-        }
-
+        CopyGhostAlbedo(source, material);
         Texture? normalTexture = GetTexture(source, "_BumpMap");
         if (normalTexture != null && material.HasProperty("_BumpMap"))
         {
@@ -150,6 +113,17 @@ internal sealed class ZoneBlueprintGhostOwner
 
         ConfigureTransparency(material);
         return material;
+    }
+
+    internal static void CopyGhostAlbedo(Material? source, Material material)
+    {
+        Texture? mainTexture = GetTexture(source, "_MainTex") ??
+                               GetTexture(source, "_BaseMap") ??
+                               GetTexture(source, "_MainTexture") ??
+                               GetTexture(source, "_DiffuseTex");
+        if (mainTexture == null || !material.HasProperty("_MainTex")) return;
+        material.SetTexture("_MainTex", mainTexture);
+        CopyTextureTransform(source, material, "_MainTex");
     }
 
     private static Texture? GetTexture(Material? source, string property)
@@ -238,17 +212,6 @@ internal sealed class ZoneBlueprintGhostOwner
             }
 
             return _primary;
-        }
-
-        public void UpdateColor(Color color)
-        {
-            foreach (Material material in _materials)
-            {
-                if (material != null)
-                {
-                    material.color = color;
-                }
-            }
         }
 
         private void OnDestroy()

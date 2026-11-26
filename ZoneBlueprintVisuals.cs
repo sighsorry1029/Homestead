@@ -250,20 +250,22 @@ internal static class ZoneBlueprintVisuals
                 continue;
             }
 
-            GameObject child = new(entry.Prefab);
-            child.transform.SetParent(root.transform, false);
-            child.transform.localPosition = FromVector(entry.LocalPos);
-            child.transform.localRotation = FromQuaternion(entry.LocalRot);
-            child.transform.localScale = FromVector(entry.Scale);
-
-            int copied = CopyVisuals(prefab.transform, child.transform);
-            if (copied == 0)
-            {
-                Object.Destroy(child);
-            }
+            CreateEntryVisual(entry, prefab, root.transform);
         }
 
         return root;
+    }
+
+    internal static GameObject? CreateEntryVisual(ZoneBlueprintEntry entry, GameObject prefab, Transform parent)
+    {
+        GameObject child = new(entry.Prefab);
+        child.transform.SetParent(parent, false);
+        child.transform.localPosition = FromVector(entry.LocalPos);
+        child.transform.localRotation = FromQuaternion(entry.LocalRot);
+        child.transform.localScale = FromVector(entry.Scale);
+        if (CopyVisuals(prefab.transform, child.transform) != 0) return child;
+        Object.Destroy(child);
+        return null;
     }
 
     public static int CopyVisuals(Transform source, Transform target)

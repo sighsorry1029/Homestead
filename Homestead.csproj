@@ -204,6 +204,8 @@
         <Compile Include="ZoneBlueprintChestCommands.cs"/>
         <Compile Include="ZoneBlueprintChestInventoryScroll.cs"/>
         <Compile Include="ZoneBlueprintPlanChest.cs"/>
+        <Compile Include="ZoneBlueprintPlanPreview.cs"/>
+        <Compile Include="ZoneBlueprintDitherShader.cs"/>
         <Compile Include="ZoneBlueprintPreviewBuilder.cs"/>
         <Compile Include="ZoneBlueprintSaveTool.cs"/>
         <Compile Include="ZoneBlueprintSaveAccess.cs"/>
@@ -290,6 +292,9 @@
             <LogicalName>Homestead.Samples.sample_snap.blueprint</LogicalName>
         </EmbeddedResource>
         <EmbeddedResource Include="translations\English.yml"/>
+        <EmbeddedResource Include="assets\PlanPreviewDither\Bundles\*.bundle">
+            <LogicalName>Homestead.PlanPreview.%(Filename)%(Extension)</LogicalName>
+        </EmbeddedResource>
         <EmbeddedResource Include="translations\Korean.yml"/>
         <Content Include="UpdateManifest.ps1"/>
     </ItemGroup>

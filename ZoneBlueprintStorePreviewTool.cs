@@ -169,17 +169,15 @@ internal sealed class ZoneBlueprintStorePreviewTool : MonoBehaviour
         string mode,
         string listingId,
         string blueprintName,
-        out GameObject? root,
-        out Material? material)
+        out GameObject? root)
     {
         root = null;
-        material = null;
         if (_instance == null || !_instance)
         {
             return false;
         }
 
-        return _instance.TryTransferPreviewToChestInternal(mode, listingId, blueprintName, out root, out material);
+        return _instance.TryTransferPreviewToChestInternal(mode, listingId, blueprintName, out root);
     }
 
     private static void EnsureInstance()
@@ -210,7 +208,7 @@ internal sealed class ZoneBlueprintStorePreviewTool : MonoBehaviour
         _heightOffset = 0f;
         _horizontalOffset = Vector3.zero;
         _snapResolver.Reset();
-        _previewRoot = ZoneBlueprintVisuals.CreateBlueprintVisualRoot(blueprint, $"HomesteadStorePreview_{name}");
+        _previewRoot = ZoneBlueprintPlanPreview.CreateStorePreview(blueprint, $"HomesteadStorePreview_{name}", moving: true);
         _previewRoot.transform.SetParent(transform, false);
         _chestPreviewRoot = ZoneBlueprintStoreChestPrefab.CreatePreview(GetChestPreviewMode());
         _chestPreviewRoot?.transform.SetParent(transform, false);
@@ -349,14 +347,13 @@ internal sealed class ZoneBlueprintStorePreviewTool : MonoBehaviour
             return;
         }
 
-        Material material = ZoneBlueprintGhostOwner.ApplyMaterial(_previewRoot, GetLockedPreviewColor());
+        _previewRoot.GetComponent<ZoneBlueprintPlanPreview>().LockStorePreview();
         RemoveLockedPreview(key);
         _previewRoot.name = $"HomesteadStoreLockedPreview_{key}";
         _previewRoot.transform.SetParent(transform, true);
         _lockedPreviews[key] = new LockedPreview
         {
-            Root = _previewRoot,
-            Material = material
+            Root = _previewRoot
         };
 
         _previewRoot = null;
@@ -397,11 +394,9 @@ internal sealed class ZoneBlueprintStorePreviewTool : MonoBehaviour
         string mode,
         string listingId,
         string blueprintName,
-        out GameObject? root,
-        out Material? material)
+        out GameObject? root)
     {
         root = null;
-        material = null;
         string? key = GetTransferPreviewKey(mode, listingId, blueprintName);
         if (key == null || !_lockedPreviews.TryGetValue(key, out LockedPreview preview))
         {
@@ -410,7 +405,6 @@ internal sealed class ZoneBlueprintStorePreviewTool : MonoBehaviour
 
         _lockedPreviews.Remove(key);
         root = preview.Root;
-        material = preview.Material;
         // Keep the restored preview out of the chest hierarchy. If it is parented
         // to a WearNTear chest, the chest destruction path can briefly render the
         // preview with the store tint as part of the break effect.
@@ -494,7 +488,6 @@ internal sealed class ZoneBlueprintStorePreviewTool : MonoBehaviour
             Object.Destroy(preview.Root);
         }
 
-        // The root's material-set component releases its generated materials.
         _lockedPreviews.Remove(key);
     }
 
@@ -551,13 +544,6 @@ internal sealed class ZoneBlueprintStorePreviewTool : MonoBehaviour
 
         _chestPreviewRoot.transform.position = _currentChestPosition;
         _chestPreviewRoot.transform.rotation = _currentChestRotation;
-    }
-
-    private Color GetLockedPreviewColor()
-    {
-        return _mode == PreviewMode.Purchase
-            ? BlueprintConfig.StorePurchasePreviewColor
-            : BlueprintConfig.StoreListingPreviewColor;
     }
 
     private static string PurchasePreviewKey(string listingId, string offerId)
@@ -696,7 +682,6 @@ internal sealed class ZoneBlueprintStorePreviewTool : MonoBehaviour
     private sealed class LockedPreview
     {
         public GameObject? Root;
-        public Material? Material;
     }
 }
 

@@ -114,6 +114,7 @@ internal static class ZoneBlueprintToolPieceFactory
         bool queueMissingIcon)
     {
         GameObject toolObject = new(BlueprintPrefabName(name));
+        InventorySlotsCompat.ExcludePrefabFromCodex(toolObject);
         Object.DontDestroyOnLoad(toolObject);
         Piece piece = toolObject.AddComponent<Piece>();
         UpdateBlueprint(piece, name, blueprint, category, storeListInputLabel, queueMissingIcon);
@@ -156,6 +157,7 @@ internal static class ZoneBlueprintToolPieceFactory
         Sprite icon)
     {
         GameObject toolObject = new(objectName);
+        InventorySlotsCompat.ExcludePrefabFromCodex(toolObject);
         Object.DontDestroyOnLoad(toolObject);
         ZoneBlueprintSaveToolMarker marker = toolObject.AddComponent<ZoneBlueprintSaveToolMarker>();
         marker.Kind = kind;

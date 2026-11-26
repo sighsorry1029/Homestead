@@ -445,14 +445,23 @@ internal static class ZoneBlueprintPurchaseHandoff
     {
         ZDOExtraData.GetData(state.m_uid, out var floats, out var vectors, out var rotations, out var ints,
             out var longs, out var strings, out var bytes, out _);
-        foreach (var pair in floats.ToArray()) ZDOExtraData.RemoveFloat(state.m_uid, pair.Key);
-        foreach (var pair in vectors.ToArray()) ZDOExtraData.RemoveVec3(state.m_uid, pair.Key);
-        foreach (var pair in rotations.ToArray()) ZDOExtraData.RemoveQuaternion(state.m_uid, pair.Key);
-        foreach (var pair in ints.ToArray()) ZDOExtraData.RemoveInt(state.m_uid, pair.Key);
-        foreach (var pair in longs.ToArray()) ZDOExtraData.RemoveLong(state.m_uid, pair.Key);
-        foreach (var pair in strings.ToArray()) ZDOExtraData.RemoveString(state.m_uid, pair.Key);
-        foreach (var pair in bytes.ToArray()) ZDOExtraData.RemoveByteArray(state.m_uid, pair.Key);
+        foreach (int key in SnapshotKeys(floats)) ZDOExtraData.RemoveFloat(state.m_uid, key);
+        foreach (int key in SnapshotKeys(vectors)) ZDOExtraData.RemoveVec3(state.m_uid, key);
+        foreach (int key in SnapshotKeys(rotations)) ZDOExtraData.RemoveQuaternion(state.m_uid, key);
+        foreach (int key in SnapshotKeys(ints)) ZDOExtraData.RemoveInt(state.m_uid, key);
+        foreach (int key in SnapshotKeys(longs)) ZDOExtraData.RemoveLong(state.m_uid, key);
+        foreach (int key in SnapshotKeys(strings)) ZDOExtraData.RemoveString(state.m_uid, key);
+        foreach (int key in SnapshotKeys(bytes)) ZDOExtraData.RemoveByteArray(state.m_uid, key);
         state.Deserialize(new ZPackage(payload));
+    }
+
+    private static int[] SnapshotKeys<T>(FastIterableKeyValues<int, T> values)
+    {
+        // GetData returns a view into the arrays that Remove mutates.
+        if (values.Count == 0) return Array.Empty<int>();
+        int[] keys = new int[values.Count];
+        for (int i = 0; i < keys.Length; i++) keys[i] = values[i].Key;
+        return keys;
     }
 
     // Reconnect to the same world retains the immutable pending request. A world

@@ -168,7 +168,8 @@ internal static class BlueprintConfig
     private static ConfigEntry<KeyboardShortcut> _areaToolUniformScaleModifierKey = null!;
     private static ConfigEntry<KeyboardShortcut> _areaToolDepthModifierKey = null!;
     private static ConfigEntry<KeyboardShortcut> _areaToolWidthModifierKey = null!;
-    private static ConfigEntry<Color> _previewGhostColor = null!;
+    private static ConfigEntry<float> _previewGhostAlpha = null!;
+    private static ConfigEntry<HomesteadPlugin.Toggle> _planPreviewMeshMerge = null!;
     private static readonly HashSet<string> BuiltInAreaDismantleProtectedPrefabs = new(StringComparer.OrdinalIgnoreCase)
     {
         ZoneBlueprintPlanChestPrefab.PrefabName,
@@ -226,8 +227,6 @@ internal static class BlueprintConfig
     public static KeyboardShortcut StoreBackHotkey => _storeBackHotkey.Value;
     public static string StoreBackHotkeyLabel => ConfigValueHelpers.FormatShortcut(StoreBackHotkey);
     public static bool IsStoreBackHotkeyDown() => ConfigValueHelpers.IsShortcutDown(StoreBackHotkey);
-    public static Color StoreListingPreviewColor => PreviewGhostColor;
-    public static Color StorePurchasePreviewColor => PreviewGhostColor;
     public static float AreaSaveMaxSide => Mathf.Clamp(_areaSaveMaxSide.Value, 2f, 256f);
     public static float AreaSaveDefaultWidth => Mathf.Clamp(_areaSaveDefaultWidth.Value, 2f, AreaSaveMaxSide);
     public static float AreaSaveDefaultDepth => Mathf.Clamp(_areaSaveDefaultDepth.Value, 2f, AreaSaveMaxSide);
@@ -282,13 +281,12 @@ internal static class BlueprintConfig
         };
     }
 
-    public static Color PreviewGhostColor
+    public static Color PreviewGhostColor => new(1f, 1f, 1f, _previewGhostAlpha.Value);
+    public static bool PlanPreviewMeshMerge => _planPreviewMeshMerge.Value == HomesteadPlugin.Toggle.On;
+    internal static event EventHandler PlanPreviewMeshMergeChanged
     {
-        get
-        {
-            Color color = _previewGhostColor.Value;
-            return ClampPreviewColor(color);
-        }
+        add => _planPreviewMeshMerge.SettingChanged += value;
+        remove => _planPreviewMeshMerge.SettingChanged -= value;
     }
 
     public static void Bind(HomesteadPlugin plugin)
@@ -298,6 +296,24 @@ internal static class BlueprintConfig
             "Area Save Max Side Length",
             64f,
             new ConfigDescription("Server-synced maximum side length in meters for the hammer Area Save blueprint rectangle.", new AcceptableValueRange<float>(2f, 256f)));
+        _planPreviewMeshMerge = plugin.config(
+            "07 - Blueprint",
+            "Plan Preview Mesh Merge",
+            HomesteadPlugin.Toggle.On,
+            new ConfigDescription(
+                "Combine eligible pieces in construction chest and Blueprint Store previews. Funded construction pieces keep their original materials. Store previews use full opacity. Switch Off to draw pieces individually.",
+                null,
+                new ConfigurationManagerAttributes { Order = 1010 }),
+            synchronizedSetting: false);
+        _previewGhostAlpha = plugin.config(
+            "07 - Blueprint",
+            "Preview Ghost Alpha",
+            0.8f,
+            new ConfigDescription(
+                "Opacity of pieces with missing materials in a placed blueprint chest. 0 hides them and 1 shows them at full opacity.",
+                new AcceptableValueRange<float>(0f, 1f),
+                new ConfigurationManagerAttributes { Order = 1005 }),
+            synchronizedSetting: false);
         _terrainSupport = plugin.config(
             "07 - Blueprint",
             "Terrain Support",
@@ -535,15 +551,6 @@ internal static class BlueprintConfig
             new KeyboardShortcut(KeyCode.Mouse4),
             "Client-only modifier key held while using the mouse wheel to resize only the width of Area Save and Area Dismantle rectangles. Set to None to disable width-only wheel resizing.",
             synchronizedSetting: false);
-        _previewGhostColor = plugin.config(
-            "07 - Blueprint",
-            "Preview Ghost Color",
-            new Color(1f, 1f, 1f, 0.25f),
-            new ConfigDescription(
-                "Client-only color for unfinished blueprint preview pieces.",
-                null,
-                new ConfigurationManagerAttributes { Order = 980 }),
-            synchronizedSetting: false);
     }
 
     private static bool IsAdminDebugPlayer(Player player)
@@ -612,15 +619,6 @@ internal static class BlueprintConfig
         }
     }
 
-    private static Color ClampPreviewColor(Color value)
-    {
-        Color color = value;
-        color.r = Mathf.Clamp01(color.r);
-        color.g = Mathf.Clamp01(color.g);
-        color.b = Mathf.Clamp01(color.b);
-        color.a = Mathf.Clamp01(color.a);
-        return color;
-    }
 }
 
 internal static class BuildCameraConfig
@@ -827,8 +825,8 @@ internal static class PlacementControlConfig
         _gridSnapToggleHotkey = plugin.config(
             "04 - Placement Controls",
             "Grid Snap Toggle Hotkey",
-            new KeyboardShortcut(KeyCode.G),
-            new ConfigDescription("Client-only hotkey that toggles grid snapping on or off while placing build pieces or Homestead blueprints. The default is G. For ordinary hammer pieces, snapping pauses while Infinity Hammer owns position control and has a position offset or frozen position.", null, new ConfigurationManagerAttributes { Order = 1000 }),
+            new KeyboardShortcut(KeyCode.F3),
+            new ConfigDescription("Client-only hotkey that toggles grid snapping on or off while placing build pieces or Homestead blueprints. For ordinary hammer pieces, snapping pauses while Infinity Hammer owns position control and has a position offset or frozen position.", null, new ConfigurationManagerAttributes { Order = 1000 }),
             synchronizedSetting: false);
         _gridSnapSize = plugin.config(
             "04 - Placement Controls",

@@ -6,6 +6,7 @@ using System.Reflection;
 using BepInEx;
 using HarmonyLib;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 [BepInPlugin("sighsorry.Homestead.CompatibilityProbe", "Homestead test probe", "1.0.0")]
 [BepInDependency("sighsorry.Homestead")]
@@ -723,7 +724,9 @@ public sealed partial class Probe : BaseUnityPlugin
             var label = (TMPro.TextMeshProUGUI)hudType.GetField("_text", Any).GetValue(hud);
             label.ForceMeshUpdate();
             File.AppendAllText(report, "Infinity Hammer HUD: " + label.text + "\n");
-            string pausedHelp = string.Format((string)Call("HomesteadLocalization", "Text", "hs_placement_tooltip_grid_infinity_hammer"), "G");
+            object gridShortcut = placementConfig.GetProperty("GridSnapToggleHotkey").GetValue(null);
+            string pausedHelp = string.Format((string)Call("HomesteadLocalization", "Text", "hs_placement_tooltip_grid_infinity_hammer"),
+                Call("ConfigValueHelpers", "FormatShortcut", gridShortcut));
             Check(label.text.Contains("Infinity Hammer") && label.text.Contains(pausedHelp) && label.text.Contains("θ 45") && !label.text.Contains("X 0 | Y 0"), "HUD explains delegated position and paused grid, retaining rotation");
             CaptureUi(Hud.instance.m_buildHud.GetComponentInParent<Canvas>().rootCanvas, "infinityhammer-hud.png");
             Ih("Freeze", center);
@@ -1298,12 +1301,16 @@ public sealed partial class Probe : BaseUnityPlugin
         KeyHints hints = FindFirstObjectByType<KeyHints>();
         FieldInfo keyHintsEnabled = AccessTools.Field(typeof(KeyHints), "m_keyHintsEnabled");
         bool previousKeyHints = (bool)keyHintsEnabled.GetValue(hints);
+        Mouse probeMouse = null;
+        var inputMode = (ZInput.InputSource)AccessTools.Field(typeof(ZInput), "s_inputSwitchingMode").GetValue(null);
         BepInEx.Configuration.ConfigEntryBase Setting(string type, string field) =>
             (BepInEx.Configuration.ConfigEntryBase)mod.GetType("Homestead." + type).GetField(field, Any).GetValue(null);
         var enabled = Setting("ClientConfig", "_hudControlsHelp");
         var cameraEnabled = Setting("BuildCameraConfig", "_enabled");
         var comfort = Setting("BuildCameraConfig", "_minimumComfortLevel");
         var shortcut = Setting("BuildCameraConfig", "_toggleHotkey");
+        var lookLock = Setting("BuildCameraConfig", "_lookAtLockHotkey");
+        object previousLookLock = lookLock.BoxedValue;
         var requireStation = Setting("BuildCameraConfig", "_requireCraftingStation");
         object[] before = { enabled.BoxedValue, cameraEnabled.BoxedValue, comfort.BoxedValue, shortcut.BoxedValue, requireStation.BoxedValue };
         var positionAdjust = Setting("PlacementControlConfig", "_placementAdjustEnabled");
@@ -1351,6 +1358,7 @@ public sealed partial class Probe : BaseUnityPlugin
                 gridSize.BoxedValue = 0.5f;
                 gridActive.SetValue(null, false);
                 keyHintsEnabled.SetValue(hints, false);
+                lookLock.BoxedValue = new BepInEx.Configuration.KeyboardShortcut(KeyCode.N);
                 LoadLanguage("English");
                 PreparePlacementPlayer();
                 // Keep the visual fixture alive while the skipped intro fall resolves,
@@ -1390,6 +1398,7 @@ public sealed partial class Probe : BaseUnityPlugin
                 Check(!(bool)Call("ZoneBuildCamera", "IsInputBlocked", true), "camera tooltip fixture has no blocking menu or intro");
                 File.AppendAllText(report, $"Tooltip context: enabled={enabled.BoxedValue}, place={player.InPlaceMode()}, dead={player.IsDead()}, hud={hud.IsVisible()}, buildHud={hud.m_buildHud.activeInHierarchy}, tool={Call("ZoneBuildCamera", "ToolIsEquipped", player)}, label={(label ? label.text : "missing")}\n");
                 Check(label && Visible(), "unified HUD visible with key hints disabled");
+                Check(!label.text.Contains("Look-at lock"), "inactive camera hides look-at lock");
                 Check(!hud.GetComponentsInChildren<TMPro.TMP_Text>(true).Any(t => t.name == "Homestead_BuildCameraTooltip"), "no separate piece-panel tooltip remains");
                 string cachedText = label.text;
                 DestroyImmediate(label.gameObject);
@@ -1468,6 +1477,12 @@ public sealed partial class Probe : BaseUnityPlugin
                 Check(player.SetSelectedPiece(ZNetScene.instance.GetPrefab("woodwall").GetComponent<Piece>()), "restore wall after tooltip fixture");
                 player.GetInventory().RemoveItem(cultivator);
                 shortcut.BoxedValue = new BepInEx.Configuration.KeyboardShortcut(KeyCode.B);
+                gridShortcut.BoxedValue = gridShortcut.DefaultValue;
+                // A batch client can have no mouse. Give vanilla a keyboard/mouse context for the bottom bar.
+                if (Mouse.current == null) probeMouse = InputSystem.AddDevice<Mouse>();
+                ZInput.SetInputSwitchingMode(ZInput.InputSource.KeyboardMouseOnly);
+                Chat.instance.Hide();
+                keyHintsEnabled.SetValue(hints, true);
 
                 station = Instantiate(ZNetScene.instance.GetPrefab("piece_workbench"), player.transform.position + Vector3.right * 2f, Quaternion.identity);
             }
@@ -1482,17 +1497,42 @@ public sealed partial class Probe : BaseUnityPlugin
                 comfort.BoxedValue = 0; Refresh();
                 Check(label.text.Contains((string)Call("HomesteadLocalization", "Text", "hs_build_camera_station_ready")), "tooltip reflects ready station without comfort restriction");
                 Check((bool)Call("ZoneBuildCamera", "EnableBuildMode"), "camera activates for tooltip fixture"); Refresh();
-                Check(label.text.Contains((string)Call("HomesteadLocalization", "Text", "hs_build_camera_active")), "tooltip reflects active camera");
+                label.ForceMeshUpdate();
+                Check(label.GetParsedText().Contains("B: Build camera — Active | N: Look-at lock"), "active camera shows its look-at shortcut on the same line");
+                AccessTools.Method(typeof(KeyHints), "UpdateHints").Invoke(hints, null);
+                Transform keyboardHints = hints.transform.Find("BuildHints/Keyboard");
+                bool ShowsKeys(string hint, params string[] keys)
+                {
+                    Transform row = keyboardHints.Find(hint);
+                    if (!row || !row.gameObject.activeInHierarchy)
+                    {
+                        File.AppendAllText(report, $"Hidden {hint}: keyboard={keyboardHints.gameObject.activeSelf}, build={keyboardHints.parent.gameObject.activeSelf}, mouse={ZInput.IsMouseActive()}\n");
+                        return false;
+                    }
+                    var labels = row.GetComponentsInChildren<TMPro.TMP_Text>();
+                    return keys.All(key => labels.Any(text => text.text == key));
+                }
+                Check(ShowsKeys("HomesteadOffsetHint", "Arrows", "PgUp/PgDn") &&
+                    ShowsKeys("HomesteadGridHint", "F3") && ShowsKeys("HomesteadBuildCameraHint", "B", "N"),
+                    "position, grid and camera key hints coexist with the active camera HUD");
+                lookLock.BoxedValue = new BepInEx.Configuration.KeyboardShortcut(KeyCode.L, KeyCode.LeftShift); Refresh();
+                label.ForceMeshUpdate();
+                Check(label.GetParsedText().Contains("Active | Shift+L: Look-at lock"), "camera HUD follows rebound look-at shortcut");
+                lookLock.BoxedValue = new BepInEx.Configuration.KeyboardShortcut(KeyCode.None); Refresh();
+                Check(label.text.Contains("Active") && !label.text.Contains("Look-at lock"), "unbound look-at lock hides only its hint");
+                lookLock.BoxedValue = new BepInEx.Configuration.KeyboardShortcut(KeyCode.N);
                 LoadLanguage("Korean");
                 AccessTools.Method(typeof(Hud), "SetupPieceInfo").Invoke(hud, new object[] { ZNetScene.instance.GetPrefab("woodwall").GetComponent<Piece>() });
+                AccessTools.Method(typeof(KeyHints), "UpdateHints").Invoke(hints, null);
                 Call("ZoneAreaToolStatusHud", "ShowDefaultPlacement", new Vector3(0.5f, 0f, -0.5f), 1f, 315f, 15f, 30f, true);
                 Call("ZoneAreaToolStatusHud", "ShowBuildCameraDistance", 12f, 62f, "32+3*10(편안함)", 25f, "5+2*10(편안함)", 7f, "2+0.5*10(편안함)");
                 Call("ZoneAreaToolStatusHud", "ShowDvergrCirclet", true, 1.5f, 1.2f);
                 Refresh();
-                Check(label.text.Contains("건축 카메라"), "camera tooltip localized in Korean");
                 label.ForceMeshUpdate();
+                Check(label.GetParsedText().Contains("B: 건축 카메라 — 활성 | N: 주시 고정"), "Korean camera and look-at lock share a line");
                 Check(!label.isTextTruncated && label.preferredHeight <= label.rectTransform.rect.height && label.preferredWidth <= label.rectTransform.rect.width, "full Korean HUD fits dynamic bounds");
-                Check(label.GetParsedText().Contains("↑↓←→/PgUp/PgDn: 위치 이동") && label.GetParsedText().Contains("G: 격자 끔 0.5m") && label.text.Contains("회전 복사") && label.text.EndsWith("조명 켬 | 범위 120% | 밝기 150%"), "grouped Korean help and final circlet row");
+                Check(label.GetParsedText().Contains("↑↓←→/PgUp/PgDn: 위치 이동") && label.GetParsedText().Contains("F3: 격자 끔 0.5m") && label.text.Contains("회전 복사") && label.text.EndsWith("조명 켬 | 범위 120% | 밝기 150%"), "grouped Korean help and final circlet row");
+                Check(label.text.Contains("<sprite=\"HomesteadInputIcons\""), "rotation help uses the native mouse wheel sprite");
                 CaptureUi(hud.m_buildHud.GetComponentInParent<Canvas>().rootCanvas, "unified-hud-full-ko.png");
                 hudFont.BoxedValue = 26; Refresh(); label.ForceMeshUpdate();
                 Check(label.preferredHeight <= label.rectTransform.rect.height && label.preferredWidth <= label.rectTransform.rect.width, "larger HUD font expands content bounds");
@@ -1501,7 +1541,7 @@ public sealed partial class Probe : BaseUnityPlugin
                 Check(player.SetSelectedPiece(ZNetScene.instance.GetPrefab("woodwall").GetComponent<Piece>()), "leave repair selection"); Refresh();
                 Check(!label.text.Contains("범위 수리"), "repair status clears when another piece is selected");
                 Call("ZoneBuildCamera", "DisableBuildMode"); Refresh();
-                Check(!label.text.Contains("줍기 거리"), "camera distance rows clear on camera exit");
+                Check(!label.text.Contains("주시 고정") && !label.text.Contains("줍기 거리"), "look-at hint and camera distance rows clear on exit");
 
                 Call("ZoneBlueprintSaveTool", "Activate", player);
                 Call("ZoneAreaToolStatusHud", "Show", "20x16m", 315f, Vector3.right * 0.5f, 1f); Refresh();
@@ -1542,11 +1582,14 @@ public sealed partial class Probe : BaseUnityPlugin
         {
             Call("ZoneBuildCamera", "DisableBuildMode");
             enabled.BoxedValue = before[0]; cameraEnabled.BoxedValue = before[1]; comfort.BoxedValue = before[2]; shortcut.BoxedValue = before[3]; requireStation.BoxedValue = before[4];
+            lookLock.BoxedValue = previousLookLock;
             positionAdjust.BoxedValue = placementBefore[0]; gridShortcut.BoxedValue = placementBefore[1]; gridSize.BoxedValue = placementBefore[2];
             gridActive.SetValue(null, previousGridActive);
             player.SetGodMode(previousGodMode);
             Call("ZoneBlueprintSaveTool", "Deactivate"); Call("ZoneAreaDismantleTool", "Deactivate"); Call("ZoneBlueprintSnapPointTool", "Deactivate");
             keyHintsEnabled.SetValue(hints, previousKeyHints);
+            ZInput.SetInputSwitchingMode(inputMode);
+            if (probeMouse != null) InputSystem.RemoveDevice(probeMouse);
             noCost.SetValue(player, previousNoCost);
             LoadLanguage(language);
             hudX.BoxedValue = previousHudX; hudFont.BoxedValue = previousHudFont;

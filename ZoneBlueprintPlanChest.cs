@@ -42,6 +42,8 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
     private string _loadedBlueprintName = "";
     private readonly ZoneBlueprintGhostOwner _previewGhost = new();
     private readonly ZoneBlueprintGhostOwner _stationGhost = new();
+    private readonly Dictionary<int, GameObject> _stationVisuals = new();
+    private ZoneBlueprintPlanPreview? _planVisual;
     private bool _absorbing;
     private bool _refundStarted;
     private bool _confirmInProgress;
@@ -50,8 +52,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
     private static readonly Func<Container, bool> LoadContainer = AccessTools.MethodDelegate<Func<Container, bool>>(
         AccessTools.Method(typeof(Container), "Load", Type.EmptyTypes));
     private bool _confirmationCanceled;
-    private string _lastReadySignature = "";
-    private Color? _pendingMaterialColor;
+    private string? _lastReadySignature;
     private string _failedBlueprintName = "";
     private string _lastPlanLoadFailure = "";
     private string _requestedServerPreviewName = "";
@@ -452,12 +453,13 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
     {
         List<ZoneBlueprintRequirement> requirements = ZoneBlueprintCommands.CollectRequirements(plan);
         List<ZoneBlueprintCraftingStationRequirement> stationRequirements = ZoneBlueprintCommands.CollectCraftingStations(plan);
+        ClearPreview();
         _blueprint = blueprint;
         _plan = plan;
         _requirements = requirements;
         _stationRequirements = stationRequirements;
         _loadedBlueprintName = name;
-        _lastReadySignature = "";
+        _lastReadySignature = null;
         ClearPlanLoadFailure();
     }
 
@@ -468,7 +470,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
         _requirements = [];
         _stationRequirements = [];
         _loadedBlueprintName = "";
-        _lastReadySignature = "";
+        _lastReadySignature = null;
     }
 
     private bool ShouldSkipFailedPlanReload(string name, bool force)
@@ -535,7 +537,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
         if (result.Changed)
         {
             _container.Save();
-            _lastReadySignature = "";
+            _lastReadySignature = null;
             Touch();
             PlayProgressSfxIfReadyAdvanced(readyBefore, result.Accepted);
         }
@@ -549,7 +551,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
         if (accepted > 0)
         {
             _container?.Save();
-            _lastReadySignature = "";
+            _lastReadySignature = null;
             Touch();
             PlayProgressSfxIfReadyAdvanced(readyBefore, accepted);
             if (message && Player.m_localPlayer != null && accepted < requestedAmount)
@@ -585,7 +587,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
         if (accepted > 0)
         {
             _container?.Save();
-            _lastReadySignature = "";
+            _lastReadySignature = null;
             Touch();
             PlayProgressSfxIfReadyAdvanced(readyBefore, accepted);
             player.Message(MessageHud.MessageType.Center, HomesteadLocalization.Format("hs_blueprint_accepted_materials", accepted));
@@ -621,7 +623,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
         if (total > 0)
         {
             _container?.Save();
-            _lastReadySignature = "";
+            _lastReadySignature = null;
             Touch();
             PlayProgressSfxIfReadyAdvanced(readyBefore, total);
             if (message)
@@ -647,12 +649,12 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
                 session.AcceptAllNeeded(_container.GetInventory(), item => !CraftFromCompat.IsPlainItem(item), exactPrefabs: true);
                 return session.AcceptPulledByPrefab(amounts);
             },
-            () => { _lastReadySignature = ""; _lastInventorySignatureHash = null; },
+            () => { _lastReadySignature = null; _lastInventorySignatureHash = null; },
             (amount, status) =>
             {
                 if (CraftFromCompat.Succeeded(status))
                 {
-                    _lastReadySignature = "";
+                    _lastReadySignature = null;
                     _lastInventorySignatureHash = null;
                     Touch();
                     if (amount > 0)
@@ -690,7 +692,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
         }
 
         _container?.Save();
-        _lastReadySignature = "";
+        _lastReadySignature = null;
         Touch();
         if (playProgressSfx)
         {
@@ -791,7 +793,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
             return;
         }
 
-        RefreshPendingMaterialStyle();
+        if (_planVisual) _planVisual!.SetColor(BlueprintConfig.PreviewGhostColor);
         if (!TryGetAnchorTransform(out Vector3 anchorPosition, out Quaternion anchorRotation))
         {
             ClearPreview();
@@ -799,7 +801,8 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
         }
 
         HashSet<int> readyEntries = GetReadyEntryIndices(out string readySignature);
-        if (_previewGhost.HasRoot && string.Equals(readySignature, _lastReadySignature, StringComparison.Ordinal))
+        if (_previewGhost.HasRoot && _planVisual && _planVisual!.SettingsMatch &&
+            string.Equals(readySignature, _lastReadySignature, StringComparison.Ordinal))
         {
             _previewGhost.SetTransform(anchorPosition, anchorRotation);
             return;
@@ -826,64 +829,66 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 
         Vector3 previewAnchor = anchorPosition ?? resolvedAnchorPosition;
         Quaternion previewRotation = anchorRotation ?? resolvedAnchorRotation;
-        readyEntries ??= GetReadyEntryIndices(out readySignature);
-        readySignature ??= "";
-        ClearPreview();
-        GameObject previewRoot = _previewGhost.CreateBlueprint(_blueprint, $"HomesteadPlanPreview_{GetBlueprintName()}", previewAnchor, previewRotation);
-
-        for (int i = 0; i < previewRoot.transform.childCount; i++)
+        if (readyEntries == null || !_planVisual)
         {
-            Transform child = previewRoot.transform.GetChild(i);
-            if (!readyEntries.Contains(i))
-            {
-                ApplyPendingMaterial(child.gameObject);
-            }
+            readyEntries ??= GetReadyEntryIndices(out readySignature);
+            ClearPreview();
+            GameObject root = _previewGhost.CreateEmpty($"HomesteadPlanPreview_{GetBlueprintName()}");
+            _planVisual = root.AddComponent<ZoneBlueprintPlanPreview>();
+            _planVisual.Initialize(_plan.Entries, readyEntries, BlueprintConfig.PreviewGhostColor);
+            RebuildStationPreview();
         }
-
-        RebuildStationPreview();
+        else
+        {
+            _planVisual!.SetReady(readyEntries);
+            UpdateStationPreview();
+        }
+        _previewGhost.SetTransform(previewAnchor, previewRotation);
         _lastReadySignature = readySignature;
     }
 
     private void ClearPreview()
     {
         _previewGhost.Destroy();
+        _planVisual = null;
         _stationGhost.Destroy();
-        _pendingMaterialColor = null;
+        _stationVisuals.Clear();
     }
 
     private void RebuildStationPreview()
     {
-        _stationGhost.Destroy();
-        _pendingMaterialColor = null;
-
         if (_blueprint == null || _stationRequirements.Count == 0)
         {
             return;
         }
 
+        _stationGhost.CreateEmpty($"HomesteadPlanStationPreview_{GetBlueprintName()}");
+        UpdateStationPreview();
+    }
+
+    private void UpdateStationPreview()
+    {
+        if (!_stationGhost.HasRoot) return;
         Vector3 chestPosition = transform.position;
         Quaternion chestRotation = transform.rotation;
-        GameObject stationRoot = _stationGhost.CreateEmpty($"HomesteadPlanStationPreview_{GetBlueprintName()}");
-        float radius = 2.75f;
-        float step = 360f / Mathf.Max(1, _stationRequirements.Count);
-
+        float step = 360f / _stationRequirements.Count;
         for (int i = 0; i < _stationRequirements.Count; i++)
         {
-            ZoneBlueprintCraftingStationRequirement station = _stationRequirements[i];
-            GameObject? prefab = FindPrefab(station.PrefabName);
-            if (!prefab)
+            if (!_stationVisuals.TryGetValue(i, out var visual) || !visual)
             {
-                continue;
+                string name = _stationRequirements[i].PrefabName;
+                GameObject? prefab = FindPrefab(name);
+                if (!prefab) continue;
+                visual = ZoneBlueprintVisuals.CreatePrefabVisualRoot(prefab!, $"HomesteadStationGhost_{name}");
+                visual.transform.SetParent(_stationGhost.Root!.transform, true);
+                _stationGhost.ApplyMaterial(visual, Color.white);
+                _stationVisuals[i] = visual;
             }
-
-            Vector3 localOffset = Quaternion.Euler(0f, step * i, 0f) * new Vector3(0f, 0f, -radius);
+            Vector3 localOffset = Quaternion.Euler(0f, step * i, 0f) * new Vector3(0f, 0f, -2.75f);
             Vector3 position = chestPosition + chestRotation * localOffset;
             position.y = HomesteadTerrainSupport.SampleGroundY(position.x, position.z, chestPosition.y);
-            GameObject visual = ZoneBlueprintVisuals.CreatePrefabVisualRoot(prefab, $"HomesteadStationGhost_{station.PrefabName}");
-            visual.transform.SetParent(stationRoot.transform, true);
             visual.transform.position = position;
             visual.transform.rotation = chestRotation * Quaternion.Euler(0f, 180f + step * i, 0f);
-            _stationGhost.ApplyMaterial(visual, BlueprintConfig.PreviewGhostColor);
         }
     }
 
@@ -895,25 +900,6 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
         }
 
         return ZNetScene.instance?.GetPrefab(prefabName) ?? HomesteadPrefabs.Instance.GetPrefab(prefabName) ?? ObjectDB.instance?.GetItemPrefab(prefabName);
-    }
-
-    private void ApplyPendingMaterial(GameObject root)
-    {
-        _previewGhost.ApplyMaterial(root, BlueprintConfig.PreviewGhostColor);
-        _pendingMaterialColor = null;
-    }
-
-    private void RefreshPendingMaterialStyle()
-    {
-        Color color = BlueprintConfig.PreviewGhostColor;
-        if (_pendingMaterialColor.HasValue && _pendingMaterialColor.Value.Equals(color))
-        {
-            return;
-        }
-
-        _previewGhost.UpdateMaterialColor(color);
-        _stationGhost.UpdateMaterialColor(color);
-        _pendingMaterialColor = color;
     }
 
     private HashSet<int> GetReadyEntryIndices(out string signature)

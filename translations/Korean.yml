@@ -160,6 +160,7 @@ hs_keyhint_build_camera_lock: "건축 카메라<br>전환/주시 고정"
 
 hs_build_camera_active: "활성"
 hs_build_camera_tooltip: "<color=#FFA500>{0}</color>: 건축 카메라 — {1}"
+hs_build_camera_tooltip_look_lock: "<color=#FFA500>{0}</color>: 주시 고정"
 hs_placement_tooltip_offset: "<color=#FFA500>↑↓←→/PgUp/PgDn</color>: 위치 이동"
 hs_placement_rotation_axis: "<color=#FFA500>{0}</color> + {1}: {2}축 회전"
 hs_placement_rotation_copy: "<color=#FFA500>{0}</color>: 회전 복사"

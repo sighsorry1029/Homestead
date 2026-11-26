@@ -1143,8 +1143,7 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
                 _cachedMode,
                 _cachedListingId,
                 _cachedBlueprintName,
-                out GameObject? root,
-                out Material? material))
+                out GameObject? root))
         {
             TryRestoreLocalPreview();
             return;
@@ -1156,7 +1155,7 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
             return;
         }
 
-        _ownedPreview.Adopt(root, material);
+        _ownedPreview.Adopt(root, null);
         return;
     }
 
@@ -1202,11 +1201,7 @@ internal sealed class ZoneBlueprintStoreChest : MonoBehaviour
         // Match plan chest behavior: the ghost is owned by this component, but it
         // is not a child of the destructible chest object. That keeps chest break
         // effects from tinting or animating the preview during cleanup.
-        _ownedPreview.CreateBlueprint(blueprint, $"HomesteadStoreChestPreview_{_cachedBlueprintName}", anchor, rotation);
-        Color color = string.Equals(_cachedMode, ModePurchase, StringComparison.Ordinal)
-            ? BlueprintConfig.StorePurchasePreviewColor
-            : BlueprintConfig.StoreListingPreviewColor;
-        _ownedPreview.ApplyMaterial(color);
+        _ownedPreview.CreateStorePreview(blueprint, $"HomesteadStoreChestPreview_{_cachedBlueprintName}", anchor, rotation);
     }
 
     internal static void HandlePreviewRestoreResponse(ZoneBlueprintStorePreviewRestoreResponse response)

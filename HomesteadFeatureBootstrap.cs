@@ -99,6 +99,7 @@ internal static class HomesteadFeatureBootstrap
         ZoneBlueprintStoreDraftRepository.Flush(force: true);
         HomesteadUi.Shutdown();
         HomesteadPrefabs.Shutdown();
+        ZoneBlueprintDitherShader.Shutdown();
     }
 
     public static void OnLocalPlayerSet()

@@ -278,6 +278,11 @@ internal sealed class ZoneAreaToolStatusHud : MonoBehaviour
                     ? HomesteadLocalization.Text("hs_build_camera_unbound")
                     : ConfigValueHelpers.FormatShortcut(BuildCameraConfig.ToggleHotkey);
                 camera = HomesteadLocalization.Format("hs_build_camera_tooltip", shortcut, ZoneBuildCamera.GetConditionText(player));
+                if (ZoneBuildCamera.InBuildMode() && !ZInput.IsGamepadActive() && BuildCameraConfig.LookAtLockHotkey.MainKey != KeyCode.None)
+                {
+                    camera += " | " + HomesteadLocalization.Format("hs_build_camera_tooltip_look_lock",
+                        ConfigValueHelpers.FormatShortcut(BuildCameraConfig.LookAtLockHotkey));
+                }
             }
             Piece selected = player.GetBuildTool().GetSelectedPiece();
             if (!ZInput.IsGamepadActive() && selected && !player.InRepairMode() &&

@@ -42,6 +42,8 @@ internal sealed class HomesteadPrefabs
         if (_prefabs.TryGetValue(prefab.name, out var existing) && existing && existing != prefab)
             throw new InvalidOperationException($"Duplicate Homestead prefab: {prefab.name}");
         _prefabs[prefab.name] = prefab;
+        if (prefab.GetComponent<Piece>() != null)
+            InventorySlotsCompat.ExcludePrefabFromCodex(prefab);
     }
 
     internal void RegisterToZNetScene(GameObject prefab)
