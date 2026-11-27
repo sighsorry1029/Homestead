@@ -80,7 +80,7 @@ internal static class PathOfValheimanCompat
             StopHugin();
             _ownsCamera = _ownsRepair = _protectsContainers = true;
             _queryFailed = false;
-            _logger?.LogInfo("Path of Valheiman compatibility enabled: passives unlock Homestead camera/area repair; Homestead settings control both. Blueprint containers are excluded from nearby crafting.");
+            _logger?.LogInfo("Path of Valheiman compatibility enabled: Homestead controls the build camera and area repair. Blueprint containers are excluded from nearby crafting.");
         }
         catch (Exception ex)
         {
@@ -132,7 +132,7 @@ internal static class PathOfValheimanCompat
         try
         {
             return camera
-                ? _ownsCamera && _cameraUnlocked!(player)
+                ? _ownsCamera && (!BuildCameraConfig.RequireHuginsFlight || _cameraUnlocked!(player))
                 : _ownsRepair && _progressReady!(player) && _repairRange!() > 0.01f;
         }
         catch (Exception ex)

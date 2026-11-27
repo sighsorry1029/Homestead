@@ -301,7 +301,7 @@ internal static class BlueprintConfig
             "Plan Preview Mesh Merge",
             HomesteadPlugin.Toggle.On,
             new ConfigDescription(
-                "Combine eligible pieces in construction chest and Blueprint Store previews. Funded construction pieces keep their original materials. Store previews use full opacity. Switch Off to draw pieces individually.",
+                "Combine eligible pieces in held blueprint, construction chest and Blueprint Store previews. Held blueprints and funded construction pieces keep their original materials. Store previews use full opacity. Switch Off to draw pieces individually.",
                 null,
                 new ConfigurationManagerAttributes { Order = 1010 }),
             synchronizedSetting: false);
@@ -624,6 +624,7 @@ internal static class BlueprintConfig
 internal static class BuildCameraConfig
 {
     private static ConfigEntry<HomesteadPlugin.Toggle> _enabled = null!;
+    private static ConfigEntry<HomesteadPlugin.Toggle> _requireHuginsFlight = null!;
     private static ConfigEntry<string> _toolBlacklist = null!;
     private static string? _cachedToolBlacklist;
     private static HashSet<string> _blockedTools = new(StringComparer.OrdinalIgnoreCase);
@@ -642,6 +643,7 @@ internal static class BuildCameraConfig
     private static ConfigEntry<float> _helmetLightOffsetUp = null!;
 
     public static bool Enabled => _enabled.Value.IsOn();
+    public static bool RequireHuginsFlight => _requireHuginsFlight.Value.IsOn();
     public static bool RequireCraftingStation => _requireCraftingStation.Value.IsOn();
     public static float ResourcePickupRange => Mathf.Clamp(_resourcePickupRange.Value, 0f, 100f);
     public static float ResourcePickupRangePerComfortLevel => Mathf.Clamp(_resourcePickupRangePerComfortLevel.Value, 0f, 10f);
@@ -676,7 +678,7 @@ internal static class BuildCameraConfig
             "Enabled",
             HomesteadPlugin.Toggle.On,
             new ConfigDescription(
-                "If on, Homestead includes BuildCameraCHE-style free build camera mode. Disable this if the standalone BuildCameraCHE mod is installed. With Path of Valheiman, Hugin's Flight unlocks this camera; Homestead controls its hotkey, range and conditions. Off also keeps the PoV camera inactive while compatibility is active.",
+                "Enables Homestead's free build camera. Disable this if using the standalone BuildCameraCHE camera. When Path of Valheiman compatibility is active, turning this off also keeps its camera inactive.",
                 null,
                 new ConfigurationManagerAttributes { Order = 1000 }));
         _toolBlacklist = plugin.config(
@@ -777,6 +779,15 @@ internal static class BuildCameraConfig
                 null,
                 new ConfigurationManagerAttributes { Order = 900 }),
             synchronizedSetting: false);
+
+        _requireHuginsFlight = plugin.config(
+            "05 - Build Camera",
+            "Require PoV Camera Node",
+            HomesteadPlugin.Toggle.On,
+            new ConfigDescription(
+                "Require the Hugin's Flight node to use the build camera when Path of Valheiman is installed. Turn Off to use Homestead's normal camera requirements without unlocking the node.",
+                null,
+                new ConfigurationManagerAttributes { Order = 890 }));
 
         _helmetLightOffsetForward = plugin.config(
             "02 - Client",

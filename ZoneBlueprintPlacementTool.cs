@@ -83,7 +83,7 @@ internal sealed class ZoneBlueprintPlacementTool : MonoBehaviour
         }
 
         _blueprint = blueprint;
-        _previewRoot = ZoneBlueprintVisuals.CreateBlueprintVisualRoot(blueprint, $"HomesteadBlueprintPreview_{blueprintName}");
+        _previewRoot = ZoneBlueprintPlanPreview.CreatePlacementPreview(blueprint, $"HomesteadBlueprintPreview_{blueprintName}");
         _previewRoot.transform.SetParent(transform, false);
         _chestPreviewRoot = ZoneBlueprintPlanChestPrefab.CreatePreview();
         _chestPreviewRoot?.transform.SetParent(transform, false);

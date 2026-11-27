@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.9
+
+- Extended `Plan Preview Mesh Merge` to the blueprint held in the hammer before placing a construction chest. Eligible pieces share meshes and keep their original materials. Moving or rotating the preview reuses the merged meshes.
+- Added the server-synced `Require PoV Camera Node` option under Build Camera. It defaults to On. Servers using Path of Valheiman can turn it off to allow the camera without Hugin's Flight. Homestead's tool, workbench and range settings still apply, and Area Repair keeps its own unlock requirement.
+- Fixed false access errors in Rider when it loads game references using .NET Framework MSBuild.
+- Updated the package description and README with preview mesh merging, hammer controls and optional mod integrations.
+
 ## 1.3.8
 
 - Added client-only `Plan Preview Mesh Merge`, enabled by default, to combine eligible construction and Blueprint Store preview meshes in spatial groups. Material deposits update the affected groups without recreating the entire preview; disabling the setting restores individual rendering.

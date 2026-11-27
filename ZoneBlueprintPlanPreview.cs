@@ -6,7 +6,7 @@ using Object = UnityEngine.Object;
 
 namespace Homestead;
 
-// Owns the combined meshes and individual renderers of one plan or store preview.
+// Owns the combined meshes and individual renderers of one held, plan or store preview.
 internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
 {
     private const int MinimumBatchSize = 8;
@@ -24,8 +24,9 @@ internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
     private Material? _missingSourceGhost;
     private Color _color;
     private bool _meshMergeEnabled;
+    private bool _placementPreview;
     private bool _movingStorePreview;
-    private bool _watchingStoreSetting;
+    private bool _watchingMergeSetting;
     internal bool SettingsMatch => _meshMergeEnabled == BlueprintConfig.PlanPreviewMeshMerge;
 
     internal void Initialize(List<ZoneBlueprintCommands.BlueprintLoadEntry> entries, HashSet<int> ready, Color color)
@@ -38,23 +39,31 @@ internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
             CollectEntry(ZoneBlueprintVisuals.CreateEntryVisual(load.Entry, load.Prefab, transform), layouts);
         }
 
-        foreach (Batch batch in _batches) batch.Prepare(hasFundedPieces: true);
+        foreach (Batch batch in _batches) batch.Prepare(hasOriginalPieces: true, hasPendingPieces: true);
         SetReady(ready);
     }
 
     internal static GameObject CreateStorePreview(ZoneBlueprintFile blueprint, string objectName, bool moving)
+        => CreatePreview(blueprint, objectName, placement: false, movingStore: moving);
+
+    internal static GameObject CreatePlacementPreview(ZoneBlueprintFile blueprint, string objectName)
+        => CreatePreview(blueprint, objectName, placement: true, movingStore: false);
+
+    private static GameObject CreatePreview(ZoneBlueprintFile blueprint, string objectName, bool placement, bool movingStore)
     {
         GameObject root = ZoneBlueprintVisuals.CreateBlueprintVisualRoot(blueprint, objectName);
         var preview = root.AddComponent<ZoneBlueprintPlanPreview>();
-        preview._movingStorePreview = moving;
+        preview._placementPreview = placement;
+        preview._movingStorePreview = movingStore;
         preview._color = Color.white;
         var layouts = new Dictionary<(Vector3Int, Material), List<Batch>>();
         foreach (Transform child in root.transform)
             preview.CollectEntry(child.gameObject, layouts);
-        foreach (Batch batch in preview._batches) batch.Prepare(hasFundedPieces: false);
+        foreach (Batch batch in preview._batches)
+            batch.Prepare(hasOriginalPieces: placement, hasPendingPieces: !placement);
         preview.Refresh(null);
-        BlueprintConfig.PlanPreviewMeshMergeChanged += preview.OnStoreMergeChanged;
-        preview._watchingStoreSetting = true;
+        BlueprintConfig.PlanPreviewMeshMergeChanged += preview.OnMergeChanged;
+        preview._watchingMergeSetting = true;
         return root;
     }
 
@@ -64,7 +73,7 @@ internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
         if (!_meshMergeEnabled || !SettingsMatch) Refresh(null);
     }
 
-    private void OnStoreMergeChanged(object sender, EventArgs args)
+    private void OnMergeChanged(object sender, EventArgs args)
     {
         if (!SettingsMatch) Refresh(null);
     }
@@ -111,12 +120,13 @@ internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
     {
         bool merge = BlueprintConfig.PlanPreviewMeshMerge;
         bool mergeChanged = merge != _meshMergeEnabled;
-        Shader? shader = merge ? ZoneBlueprintDitherShader.Get() : null;
+        // A held blueprint has no funding state: always retain the source materials and opacity.
+        Shader? shader = merge && !_placementPreview ? ZoneBlueprintDitherShader.Get() : null;
         _meshMergeEnabled = merge;
         for (int i = 0; i < _entries.Count; i++)
         {
             Entry entry = _entries[i];
-            bool next = (_movingStorePreview && !merge) || ready?.Contains(i) == true;
+            bool next = _placementPreview || (_movingStorePreview && !merge) || ready?.Contains(i) == true;
             bool changed = entry.Ready != next;
             if (!changed && (next || !mergeChanged)) continue;
             bool restoreOriginal = next && entry.Ready == false;
@@ -173,7 +183,7 @@ internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
 
     private void OnDestroy()
     {
-        if (_watchingStoreSetting) BlueprintConfig.PlanPreviewMeshMergeChanged -= OnStoreMergeChanged;
+        if (_watchingMergeSetting) BlueprintConfig.PlanPreviewMeshMergeChanged -= OnMergeChanged;
         foreach (Batch batch in _batches) batch.ReleaseMeshes();
         foreach (var ghost in _ghosts.Values) Object.Destroy(ghost);
         foreach (var ghost in _ditheredGhosts.Values) Object.Destroy(ghost);
@@ -291,7 +301,7 @@ internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
             return _ditheredMaterials ??= Array.ConvertAll(_materials, material => preview.DitherFor(material, shader!));
         }
 
-        internal void Prepare(bool hasFundedPieces)
+        internal void Prepare(bool hasOriginalPieces, bool hasPendingPieces)
         {
             if (_members.Count < MinimumBatchSize) return;
             // Allocate the renderer set once. This also preserves per-renderer visibility overrides
@@ -303,21 +313,21 @@ internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
                 var part = _members[i].Part;
                 _transforms[i] = _worldToOutput * part.Renderer.transform.localToWorldMatrix;
             }
-            if (hasFundedPieces) _readyOutputs = new Outputs(parent, _materials, "HomesteadPlanBatch");
-            _pendingOutputs = new Outputs(parent, _materials, "HomesteadPendingBatch");
+            if (hasOriginalPieces) _readyOutputs = new Outputs(parent, _materials, "HomesteadPlanBatch");
+            if (hasPendingPieces) _pendingOutputs = new Outputs(parent, _materials, "HomesteadPendingBatch");
         }
 
         internal void Refresh(ZoneBlueprintPlanPreview preview, bool mergeEnabled, bool dither)
         {
-            if (_pendingOutputs == null) return;
+            if (_readyOutputs == null && _pendingOutputs == null) return;
             if (_readyOutputs != null) RefreshOutputs(_readyOutputs, mergeEnabled, true, _materials);
-            RefreshOutputs(_pendingOutputs, dither, false, _ditheredMaterials, preview);
+            if (_pendingOutputs != null) RefreshOutputs(_pendingOutputs, dither, false, _ditheredMaterials, preview);
             foreach (var member in _members)
             {
                 var part = member.Part;
                 bool ready = part.Entry.Ready == true;
-                part.Renderer.enabled = ready ? _readyOutputs?.Active != true : !_pendingOutputs.Active;
-                if (!ready && dither && !_pendingOutputs.Active) part.ApplyDitherOffset(preview);
+                part.Renderer.enabled = ready ? _readyOutputs?.Active != true : _pendingOutputs?.Active != true;
+                if (!ready && dither && _pendingOutputs?.Active != true) part.ApplyDitherOffset(preview);
             }
         }
 

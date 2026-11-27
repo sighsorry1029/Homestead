@@ -163,6 +163,11 @@ public sealed partial class Probe
         }
         try
         {
+            if (player)
+            {
+                IEnumerator heldPreview = CheckHeldBlueprintPreview();
+                while (heldPreview.MoveNext()) yield return heldPreview.Current;
+            }
             pickup.SetValue(null, false);
             if (player) debug.SetValue(player, false);
             foreach (GlobalKeys key in keys.Keys) HammerSetKey(key, false);
