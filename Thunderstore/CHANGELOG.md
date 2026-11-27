@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.10
+
+- Fixed a repeated Blueprint Store error when joining a server before the client receives world data. Pending purchases keep their chest lock while waiting and resume with the original request when the same world is ready.
+
 ## 1.3.9
 
 - Extended `Plan Preview Mesh Merge` to the blueprint held in the hammer before placing a construction chest. Eligible pieces share meshes and keep their original materials. Moving or rotating the preview reuses the merged meshes.

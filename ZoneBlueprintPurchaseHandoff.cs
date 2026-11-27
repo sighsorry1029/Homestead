@@ -128,7 +128,8 @@ internal static class ZoneBlueprintPurchaseHandoff
 
     internal static void Update()
     {
-        if (!ZNet.instance) return;
+        // A joining client has a ZNet before it receives the server's world data.
+        if (!ZNet.instance || ZNet.instance.GetWorld() == null) return;
         long world = ZNet.instance.GetWorldUID();
         if (_world != 0 && world != 0 && _world != world) Reset();
         if (world != 0) _world = world;

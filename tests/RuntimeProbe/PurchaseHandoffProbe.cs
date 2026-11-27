@@ -417,8 +417,27 @@ public sealed partial class Probe
             ZRoutedRpc.instance.AddPeer(server.Peer);
             ready(server, 1);
             Check(capable.Contains(server.Peer), "a re-registered connection must receive a fresh protocol acknowledgement");
-            clientField.SetValue(null, pending);
-            frozen.Add(state.m_uid);
+            byte[] request = HandoffPacket(server, state, nonce);
+            AccessTools.Field(pending.GetType(), "Packet").SetValue(pending, request);
+            byte[] receivedRetry = null;
+            server.Client.Register<ZPackage>(HandoffRequestRpc, (rpc, packet) => receivedRetry = packet.GetArray());
+            FieldInfo worldField = AccessTools.Field(typeof(ZNet), "m_world");
+            World connectedWorld = ZNet.instance.GetWorld();
+            try
+            {
+                worldField.SetValue(null, null);
+                Call("ZoneBlueprintPurchaseHandoff", "Update");
+                clientField.SetValue(null, pending);
+                frozen.Add(state.m_uid);
+                Call("ZoneBlueprintPurchaseHandoff", "Update");
+                Check(ReferenceEquals(clientField.GetValue(null), pending) && frozen.Contains(state.m_uid) &&
+                    (float)AccessTools.Field(pending.GetType(), "NextSend").GetValue(pending) == 0f,
+                    "frames before world data preserve the pending purchase, retry deadline and chest freeze");
+            }
+            finally { worldField.SetValue(null, connectedWorld); }
+            Call("ZoneBlueprintPurchaseHandoff", "Update");
+            HandoffPump(endpoints, () => receivedRetry != null, "retry after world data arrives");
+            Check(request.SequenceEqual(receivedRetry), "returning to the same world resends the original purchase packet");
 
             deliver(stranger, response(hash, requestedGeneration + 1, false));
             Check(ReferenceEquals(clientField.GetValue(null), pending) && frozen.Contains(state.m_uid) && state.IsOwner(),
