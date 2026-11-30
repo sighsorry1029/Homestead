@@ -48,6 +48,7 @@ public sealed partial class Probe : BaseUnityPlugin
         bool clanOnly = Environment.GetCommandLineArgs().Contains("-homestead-clan-probe");
         bool povOnly = Environment.GetCommandLineArgs().Contains("-homestead-pov-probe");
         bool hammerOnly = Environment.GetCommandLineArgs().Contains("-homestead-hammer-probe");
+        bool hammerMenuOnly = Environment.GetCommandLineArgs().Contains("-homestead-hammer-menu-probe");
         bool cfcOnly = Environment.GetCommandLineArgs().Contains("-homestead-craftfrom-probe");
         if (!headless)
         {
@@ -107,16 +108,16 @@ public sealed partial class Probe : BaseUnityPlugin
             Application.Quit();
             yield break;
         }
-        if (hammerOnly)
+        if (hammerOnly || hammerMenuOnly)
         {
-            IEnumerator hammer = CheckHammerMode();
+            IEnumerator hammer = hammerMenuOnly ? CheckHammerMenu() : CheckHammerMode();
             while (true)
             {
                 try { if (!hammer.MoveNext()) break; }
                 catch (Exception ex) { Fail(ex); yield break; }
                 yield return hammer.Current;
             }
-            File.AppendAllText(report, "COMPLETE Hammer mode\n");
+            File.AppendAllText(report, hammerMenuOnly ? "COMPLETE Hammer menu\n" : "COMPLETE Hammer mode\n");
             Application.Quit();
             yield break;
         }
@@ -1259,7 +1260,7 @@ public sealed partial class Probe : BaseUnityPlugin
         CheckTabAccess(build, index);
     }
 
-    private void CheckTabAccess(BuildUi build, int index)
+    private void CheckTabAccess(BuildUi build, int index, int? categoryTag = null)
     {
         Type config = mod.GetType("Homestead.GeneralConfig");
         var setting = (BepInEx.Configuration.ConfigEntryBase)config.GetField("_tabAccess", Any).GetValue(null);
@@ -1280,17 +1281,32 @@ public sealed partial class Probe : BaseUnityPlugin
             var pieces = new System.Collections.Generic.List<Piece>();
             ((IPieceList)lists[index]).GetAvailablePiecesWithTag(-1, Player.m_localPlayer.GetBuildTool(), pieces);
             Check(pieces.Count == 0, "restricted Homestead list returns no tools");
+            if (categoryTag.HasValue)
+            {
+                var rows = (System.Collections.Generic.List<BuildUiTagButton>)AccessTools.Field(typeof(BuildUi), "m_tagButtons").GetValue(build);
+                Check(rows.All(row => row.m_displayName != "$hs_hammer_category"), "non-admin loses the live category");
+                ((IPieceList)lists[0]).GetAvailablePiecesWithTag(categoryTag.Value, Player.m_localPlayer.GetBuildTool(), pieces);
+                Check(pieces.Count == 0, "restricted stale category yields no tools or blueprints");
+            }
             Check(ZNetScene.instance.GetPrefab("piece_chest_wood_blueprint"), "hidden tab keeps network chest registered");
             exempt.SetValue(null, true);
             Call("ZoneBlueprintHammerTable", "UpdateAccess");
-            Check(((UnityEngine.UI.Button)buttons[index]).gameObject.activeSelf, "admin tab restored on live permission change");
+            if (categoryTag.HasValue)
+            {
+                var rows = (System.Collections.Generic.List<BuildUiTagButton>)AccessTools.Field(typeof(BuildUi), "m_tagButtons").GetValue(build);
+                Check(rows.Count(row => row.m_displayName == "$hs_hammer_category") == 1 &&
+                    !((UnityEngine.UI.Button)buttons[index]).gameObject.activeSelf, "admin category restored without a duplicate tab");
+            }
+            else Check(((UnityEngine.UI.Button)buttons[index]).gameObject.activeSelf, "admin tab restored on live permission change");
         }
         finally
         {
             source.SetValue(sync, oldSource); exempt.SetValue(null, oldExempt);
             setting.BoxedValue = previous;
             Call("ZoneBlueprintHammerTable", "UpdateAccess");
-            build.SelectPieceList(index);
+            if (categoryTag.HasValue)
+                AccessTools.Method(typeof(BuildUi), "OnSelectTag").Invoke(build, new object[] { categoryTag.Value });
+            else build.SelectPieceList(index);
         }
     }
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.11
+
+- Added the client-only `Hammer Menu Placement` setting. The dedicated Homestead tab is the default. With SeneaL UI, choose `CategoryFilter` to find all five tools and your saved blueprints under **Categories → Homestead**, including when DataForge manages the hammer layout.
+
 ## 1.3.10
 
 - Fixed a repeated Blueprint Store error when joining a server before the client receives world data. Pending purchases keep their chest lock while waiting and resume with the original request when the same world is ready.

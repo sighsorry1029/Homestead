@@ -1,6 +1,6 @@
 {
   "name": "Homestead",
-  "version_number": "1.3.10",
+  "version_number": "1.3.11",
   "website_url": "https://discord.gg/jkcJCq2sK5",
   "description": "Save builds as blueprints, rebuild them from a shared material chest, and trade copies for items in the Blueprint Store. Blueprint previews support mesh merging, and your hammer adds grid snap, a free build camera, area repair, and area dismantling.",
   "dependencies": [

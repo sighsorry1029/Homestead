@@ -17,6 +17,9 @@ param(
     [string]$ClanAssemblyPath,
     [switch]$PathOfValheimanOnly,
     [switch]$HammerModeOnly,
+    [switch]$HammerMenuOnly,
+    [string]$HammerMenuModProfile,
+    [string]$SeneaLApiAssemblyPath,
     [string]$PathOfValheimanAssemblyPath,
     [string]$GizmoAssemblyPath,
     [string]$PlantEasilyAssemblyPath,
@@ -92,6 +95,11 @@ if ($ClanOnly) {
     $root = Join-Path $project "artifacts/runtime-$variant-$Role"
     if (-not $ClanAssemblyPath -and (Test-Path "$root/BepInEx/plugins/Clan.dll")) { throw 'No-Clan fixture contains Clan.dll.' }
 }
+if ($HammerMenuOnly) {
+    if ($Role -ne 'client') { throw 'Hammer menu verification requires a graphical client.' }
+    $variant = if ($HammerMenuModProfile) { 'seneal-dataforge' } else { 'vanilla' }
+    $root = Join-Path $project "artifacts/runtime-hammer-menu-$variant"
+}
 $install = if ($Role -eq 'server') { $ServerInstall } else { $ClientInstall }
 $exe = if ($Role -eq 'server') { 'valheim_server.exe' } else { 'valheim.exe' }
 $data = if ($Role -eq 'server') { 'valheim_server_Data' } else { 'valheim_Data' }
@@ -112,6 +120,13 @@ if ([string]::IsNullOrWhiteSpace($AssemblyPath)) { $AssemblyPath = "$project/bin
 Copy-Item -LiteralPath $AssemblyPath -Destination "$root/BepInEx/plugins/Homestead.dll" -Force
 if ($CraftFromAssemblyPath) { Copy-Item -LiteralPath $CraftFromAssemblyPath -Destination "$root/BepInEx/plugins/CraftFrom.dll" -Force }
 Copy-Item -LiteralPath "$PSScriptRoot/RuntimeProbe/bin/Debug/net48/RuntimeProbe.dll" -Destination "$root/BepInEx/plugins" -Force
+if ($HammerMenuOnly -and $HammerMenuModProfile) {
+    $fixture = Join-Path $HammerMenuModProfile 'BepInEx'
+    Copy-Item -LiteralPath $SeneaLApiAssemblyPath, "$fixture/plugins/sighsorry-DataForge/DataForge.dll" -Destination "$root/BepInEx/plugins" -Force
+    Copy-Item -LiteralPath "$fixture/plugins/seneaL-SeneaL_UI/SeneaL-UI" -Destination "$root/BepInEx/plugins" -Recurse -Force
+    New-Item -ItemType Directory -Force -Path "$root/BepInEx/config/DataForge" | Out-Null
+    Copy-Item -LiteralPath "$fixture/config/DataForge/hammerLayout.on.yml" -Destination "$root/BepInEx/config/DataForge" -Force
+}
 if ($PlacementOnly) { Copy-Item -LiteralPath $PlantEasilyAssemblyPath -Destination "$root/BepInEx/plugins/Advize_PlantEasily.dll" -Force }
 if ($ClanOnly -and $ClanAssemblyPath) { Copy-Item -LiteralPath $ClanAssemblyPath -Destination "$root/BepInEx/plugins/Clan.dll" -Force }
 if ($RotationOnly -and $GizmoAssemblyPath) { Copy-Item -LiteralPath $GizmoAssemblyPath -Destination "$root/BepInEx/plugins/ComfyGizmo.dll" -Force }
@@ -126,7 +141,8 @@ if ($ZenRedecorateOnly) {
 Copy-Item -LiteralPath "$project/samples/sample_001.blueprint" -Destination "$root/probe.blueprint" -Force
 Set-Content -LiteralPath "$root/homestead-probe.enabled" -Value 'Isolated test only'
 if ($PathOfValheimanOnly) { Set-Content -LiteralPath "$root/pov-path.txt" -Value $PathOfValheimanAssemblyPath }
-$arguments = @('-batchmode', '-savedir', "`"$root/saves`"", '-logFile', "`"$root/unity.log`"")
+$arguments = @('-savedir', "`"$root/saves`"", '-logFile', "`"$root/unity.log`"")
+if (-not $HammerMenuOnly) { $arguments += '-batchmode' } # SeneaL disables its UI in batch mode.
 if ($UiOnly) { $arguments += '-homestead-ui-probe' }
 if ($IconOnly) { $arguments += '-homestead-icon-probe' }
 if ($CameraTooltipOnly) { $arguments += '-homestead-camera-tooltip-probe' }
@@ -138,6 +154,8 @@ if ($ZenRedecorateOnly) { $arguments += '-homestead-zen-probe' }
 if ($ClanOnly) { $arguments += '-homestead-clan-probe' }
 if ($PathOfValheimanOnly) { $arguments += '-homestead-pov-probe' }
 if ($HammerModeOnly) { $arguments += '-homestead-hammer-probe' }
+if ($HammerMenuOnly) { $arguments += '-homestead-hammer-menu-probe' }
+if ($HammerMenuOnly -and $HammerMenuModProfile) { $arguments += '-homestead-expect-seneal-dataforge' }
 if ($CraftFromOnly) { $arguments += '-homestead-craftfrom-probe' }
 if ($CraftFromOnly -and $CraftFromAssemblyPath) { $arguments += '-homestead-expect-craftfrom' }
 if ($Role -eq 'server') {

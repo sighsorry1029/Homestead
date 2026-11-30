@@ -63,6 +63,7 @@ Install Homestead and BepInExPack with your mod manager. In multiplayer, every p
 
 ## Compatibility
 
+- **SeneaL UI** users can set **02 - Client → Hammer Menu Placement** to **CategoryFilter** and open **Categories → Homestead** in the build menu. **DedicatedTab** is the default.
 - **CraftFrom / AzuCraftyBoxes** can pull missing materials from accessible nearby containers on confirmation. CraftFrom takes priority.
 - **Clan** allows restricted Area Save modes to include full members of your primary clan. Guests are excluded.
 - **Infinity Hammer** users choose which mod moves ordinary pieces with **Position Control Priority**. **ComfyGizmo** takes over rotation when installed.

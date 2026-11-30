@@ -63,6 +63,9 @@ internal static class AreaRepairConfig
 
 internal static class ClientConfig
 {
+    internal enum HammerMenuPlacement { DedicatedTab, CategoryFilter }
+    private static ConfigEntry<HammerMenuPlacement> _hammerMenuPlacement = null!;
+    internal static bool UseHammerCategory => _hammerMenuPlacement.Value == HammerMenuPlacement.CategoryFilter;
     private static ConfigEntry<HomesteadPlugin.Toggle> _hudControlsHelp = null!;
     private static ConfigEntry<float> _statusHudX = null!;
     private static ConfigEntry<float> _statusHudY = null!;
@@ -74,6 +77,10 @@ internal static class ClientConfig
 
     public static void Bind(HomesteadPlugin plugin)
     {
+        _hammerMenuPlacement = plugin.config(
+            "02 - Client", "Hammer Menu Placement", HammerMenuPlacement.DedicatedTab,
+            "Show Homestead tools and blueprints in a dedicated hammer tab or in Categories > Homestead. Choose CategoryFilter for SeneaL UI's building menu.",
+            synchronizedSetting: false);
         _hudControlsHelp = plugin.config(
             "02 - Client",
             "HUD Controls Help",

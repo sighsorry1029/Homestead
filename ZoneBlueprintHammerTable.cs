@@ -14,13 +14,18 @@ internal static class ZoneBlueprintHammerTable
 {
     private static readonly List<PieceTable> TempPieceTables = [];
     private static bool? _lastAccess;
+    private static bool _lastUseCategory;
+    // Native usage IDs are array indices. Keep the virtual row outside those and the built-in -1/-10 actions.
+    private const int HomesteadTagId = -0x48534D;
     private static BuildUi? _buildUi;
     private static readonly AccessTools.FieldRef<Player, GameObject> PlacementGhost = AccessTools.FieldRefAccess<Player, GameObject>("m_placementGhost");
 
     internal static void UpdateAccess()
     {
         bool allowed = GeneralConfig.CanUseTab;
-        if (_lastAccess == allowed) return;
+        bool useCategory = ClientConfig.UseHammerCategory;
+        if (_lastAccess == allowed && _lastUseCategory == useCategory) return;
+        _lastUseCategory = useCategory;
         _lastAccess = allowed;
         if (!allowed)
         {
@@ -39,7 +44,7 @@ internal static class ZoneBlueprintHammerTable
                 PlacementGhost(player) = null!;
             }
         }
-        if (_buildUi) BuildUiPatch.RefreshAccess(_buildUi);
+        if (_buildUi) BuildUiPatch.RefreshAccess(_buildUi, refreshCategories: true);
     }
 
     internal static Piece.PieceCategory AllocateCategory()
@@ -69,11 +74,52 @@ internal static class ZoneBlueprintHammerTable
         public void UpdateAvailableTags(PieceTable pieceTable) { }
         public void GetAvailablePiecesWithTag(int tagId, PieceTable table, IList<Piece> result)
         {
-            if (!GeneralConfig.CanUseTab) return;
-            // m_pieces already carries Homestead's stable menu order.
-            foreach (GameObject go in table.m_pieces)
-                if (go && go.TryGetComponent<Piece>(out var piece) && table.m_availablePieces.Contains(piece) &&
-                    (piece.GetComponent<ZoneBlueprintSaveToolMarker>() || piece.m_repairPiece)) result.Add(piece);
+            if (!ClientConfig.UseHammerCategory) AddHomesteadPieces(table, result);
+        }
+    }
+
+    private static void AddHomesteadPieces(PieceTable table, IList<Piece> result)
+    {
+        if (!GeneralConfig.CanUseTab || !table || !LooksLike(table)) return;
+        // The table owns the menu order, including tools before saved blueprints.
+        foreach (GameObject go in table.m_pieces)
+            if (go && go.TryGetComponent<Piece>(out var piece) && table.m_availablePieces.Contains(piece) &&
+                (piece.GetComponent<ZoneBlueprintSaveToolMarker>() || piece.m_repairPiece)) result.Add(piece);
+    }
+
+    [HarmonyPatch(typeof(ByUsagePieceList))]
+    private static class CategoryFilterPatch
+    {
+        [HarmonyPostfix, HarmonyPatch(nameof(ByUsagePieceList.UpdateAvailableTags)), HarmonyAfter("com.jotunn.jotunn")]
+        private static void AddRow(PieceTable pieceTable, List<int> ___m_availableTags)
+        {
+            if (ClientConfig.UseHammerCategory && GeneralConfig.CanUseTab && pieceTable && LooksLike(pieceTable) &&
+                !___m_availableTags.Contains(HomesteadTagId))
+                ___m_availableTags.Add(HomesteadTagId);
+        }
+
+        [HarmonyPrefix, HarmonyPatch(nameof(ByUsagePieceList.GetTagDisplayName))]
+        private static bool GetRowName(int index, List<int> ___m_availableTags, ref string __result)
+        {
+            if ((uint)index >= (uint)___m_availableTags.Count || ___m_availableTags[index] != HomesteadTagId) return true;
+            __result = "$hs_hammer_category";
+            return false;
+        }
+
+        [HarmonyPrefix, HarmonyPatch(nameof(ByUsagePieceList.GetTagById))]
+        private static bool GetUsage(int id, ref Piece.UsageTagFlags __result)
+        {
+            if (id != HomesteadTagId) return true;
+            __result = 0;
+            return false;
+        }
+
+        [HarmonyPrefix, HarmonyPatch(nameof(ByUsagePieceList.GetAvailablePiecesWithTag))]
+        private static bool GetRowPieces(int tagId, PieceTable pieceTable, IList<Piece> resultOut)
+        {
+            if (tagId != HomesteadTagId) return true;
+            if (ClientConfig.UseHammerCategory) AddHomesteadPieces(pieceTable, resultOut);
+            return false;
         }
     }
 
@@ -88,8 +134,10 @@ internal static class ZoneBlueprintHammerTable
             yield return AccessTools.Method(typeof(FavoritePieceList), nameof(FavoritePieceList.GetAvailablePiecesWithTag));
         }
 
-        private static void Postfix(IList<Piece> resultOut)
+        [HarmonyAfter("com.jotunn.jotunn")]
+        private static void Postfix(IPieceList __instance, int __0, IList<Piece> resultOut)
         {
+            if (__instance is ByUsagePieceList && __0 == HomesteadTagId) return;
             for (int i = resultOut.Count - 1; i >= 0; i--)
             {
                 ZoneBlueprintSaveToolMarker? marker = resultOut[i]
@@ -124,13 +172,14 @@ internal static class ZoneBlueprintHammerTable
             button.name = "HomesteadTab";
             button.onClick = new Button.ButtonClickedEvent();
             foreach (TMP_Text text in button.GetComponentsInChildren<TMP_Text>(true)) text.text = "Homestead";
-            button.onClick.AddListener(() => __instance.SelectPieceList(index));
+            void Select() { if (button.gameObject.activeSelf) __instance.SelectPieceList(index); }
+            button.onClick.AddListener(Select);
             lists.Add(new HomesteadPieceList());
             buttons.Add(button);
             UnityEvent select = new();
-            select.AddListener(() => __instance.SelectPieceList(index));
+            select.AddListener(Select);
             Tabs(__instance).m_tabs.Add(new TabHandler.Tab { m_button = button, m_onClick = select });
-            button.gameObject.SetActive(GeneralConfig.CanUseTab);
+            RefreshAccess(__instance);
         }
 
         [HarmonyPostfix, HarmonyPatch(nameof(BuildUi.OpenBuildMenu))]
@@ -139,15 +188,22 @@ internal static class ZoneBlueprintHammerTable
             RefreshAccess(__instance);
         }
 
-        internal static void RefreshAccess(BuildUi __instance)
+        internal static void RefreshAccess(BuildUi __instance, bool refreshCategories = false)
         {
             PieceTable? table = Player.m_localPlayer?.GetBuildTool();
-            foreach (Button button in Buttons(__instance))
-                if (button && button.name == "HomesteadTab") button.gameObject.SetActive(GeneralConfig.CanUseTab && table && LooksLike(table));
+            bool showTab = GeneralConfig.CanUseTab && !ClientConfig.UseHammerCategory && table && LooksLike(table);
+            int index = Lists(__instance).FindIndex(list => list is HomesteadPieceList);
+            if (index < 0) return;
+            Button button = Buttons(__instance)[index];
+            button.gameObject.SetActive(showTab);
+            // TabHandler cycles by button reference even when the GameObject is hidden.
+            Tabs(__instance).m_tabs[index].m_button = showTab ? button : null!;
+            if (!table || !__instance.gameObject.activeInHierarchy) return;
             int current = CurrentList(__instance);
-            if (!GeneralConfig.CanUseTab && current >= 0 &&
-                current < Lists(__instance).Count && Lists(__instance)[current] is HomesteadPieceList)
+            if (!showTab && current == index)
                 __instance.SelectPieceList(0);
+            else if (refreshCategories && current == 0)
+                __instance.SelectPieceList(0, refreshOnly: true);
         }
     }
 
