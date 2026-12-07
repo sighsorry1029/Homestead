@@ -45,11 +45,13 @@ internal static partial class ZoneDvergrCirclet
 
     private static CircletState LoadState(ItemDrop.ItemData? item)
     {
-        if (item == null || !item.m_customData.TryGetValue(StateKey, out string serialized))
+        if (item == null)
         {
-            return new CircletState();
+            return new CircletState { HasFuel = false };
         }
 
+        // An untouched circlet has no saved settings, but still consumes durability.
+        item.m_customData.TryGetValue(StateKey, out string serialized);
         CircletState state = LoadStateFromString(serialized);
         state.HasFuel = item.m_durability > 0f;
         return state;

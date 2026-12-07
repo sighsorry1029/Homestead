@@ -152,6 +152,10 @@ $updateBody = $updateMatches[0].Value.Replace('ItemDrop.ItemData?', 'ItemDrop.It
 $updateBody = $updateBody.Replace('out ItemDrop.ItemData equipped', 'out equipped').Replace('item!;', 'item;')
 $updateBody = $updateBody.Replace('bool active = Active;', 'ItemDrop.ItemData equipped; bool active = Active;')
 Assert-True ([regex]::Matches($updateBody, 'ShouldBlockInput\(').Count -eq 1) 'Circlet input must not be queried early or more than once.'
+$stateSource = Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'ZoneDvergrCircletState.cs')
+$loadState = [regex]::Match($stateSource, '(?s)private static CircletState LoadState\(.*?\r?\n    \}').Value
+Assert-True ($loadState.Length -gt 0) 'Circlet state loader could not be located.'
+$loadState = $loadState.Replace('ItemDrop.ItemData?', 'ItemDrop.ItemData')
 $probeSource = @"
 using System;
 using System.Collections.Generic;
@@ -172,10 +176,19 @@ public static class HomesteadCircletInputProbe
         public object GetInventory() { return this; }
         public static implicit operator bool(Player player) { return player != null; }
     }
-    private static class ItemDrop { internal sealed class ItemData { } }
+    private const string StateKey = "settings";
+    private static class ItemDrop
+    {
+        internal sealed class ItemData
+        {
+            internal float m_durability = 1f;
+            internal readonly Dictionary<string, string> m_customData = new Dictionary<string, string>();
+        }
+    }
     private sealed class CircletState
     {
         internal bool LightOn = true;
+        internal bool HasFuel = true;
         internal float Intensity = 1f, Range = 1f;
     }
     private static bool TryGetEquippedDvergrCirclet(Player player, out ItemDrop.ItemData item)
@@ -186,8 +199,21 @@ public static class HomesteadCircletInputProbe
     private static bool PatchItemData(ItemDrop.ItemData item, bool initializeDurability)
     { return item != null && ValidItem; }
     private static void CleanupFallbackVisuals() { Calls.Add("cleanup"); }
-    private static CircletState LoadState(ItemDrop.ItemData item)
-    { Calls.Add("load"); return new CircletState(); }
+    $loadState
+    private static CircletState LoadStateFromString(string settings)
+    { Calls.Add("load"); return new CircletState { LightOn = settings != "off" }; }
+    public static bool CheckFuel(string settings)
+    {
+        var item = new ItemDrop.ItemData();
+        if (settings != null) item.m_customData[StateKey] = settings;
+        foreach (float durability in new[] { 1f, 0f, 1f })
+        {
+            item.m_durability = durability;
+            var state = LoadState(item);
+            if (state.HasFuel != (durability > 0f) || state.LightOn != (settings != "off")) return false;
+        }
+        return true;
+    }
     private static void EnsureLocalCircletVisual(Player player, ItemDrop.ItemData item, CircletState state)
     { Calls.Add("visual"); }
     private static void PublishLocalCircletState(Player player, ItemDrop.ItemData item, CircletState state)
@@ -223,6 +249,10 @@ public static class HomesteadCircletInputProbe
 }
 "@
 Add-Type -TypeDefinition $probeSource
+Assert-True ([HomesteadCircletInputProbe]::CheckFuel([NullString]::Value)) 'An untouched circlet must track depletion and repair.'
+Assert-True ([HomesteadCircletInputProbe]::CheckFuel('on')) 'A configured circlet must track depletion and repair.'
+Assert-True ([HomesteadCircletInputProbe]::CheckFuel('off')) 'Repair must preserve the manual light switch.'
+Write-Output 'PASS: circlet durability tracks depletion and repair with default, on and off settings'
 $circletCases = @(
     @{ Name = 'missing player / dedicated'; Args = @($true, $false, $false, $true, $true, $false); Expected = 'cleanup' },
     @{ Name = 'inactive'; Args = @($false, $true, $false, $true, $true, $false); Expected = 'clear,cleanup' },

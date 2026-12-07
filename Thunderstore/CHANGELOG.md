@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.12
+
+- Fixed the Dvergr circlet staying lit at zero durability when its light settings had never been changed. The light now goes out while the circlet is still equipped. Repairing it restores the light if its switch is on.
+
 ## 1.3.11
 
 - Added the client-only `Hammer Menu Placement` setting. The dedicated Homestead tab is the default. With SeneaL UI, choose `CategoryFilter` to find all five tools and your saved blueprints under **Categories → Homestead**, including when DataForge manages the hammer layout.
