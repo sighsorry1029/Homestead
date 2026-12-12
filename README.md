@@ -67,7 +67,7 @@ Install Homestead and BepInExPack with your mod manager. In multiplayer, every p
 - **CraftFrom / AzuCraftyBoxes** can pull missing materials from accessible nearby containers on confirmation. CraftFrom takes priority.
 - **Clan** allows restricted Area Save modes to include full members of your primary clan. Guests are excluded.
 - **Infinity Hammer** users choose which mod moves ordinary pieces with **Position Control Priority**. **ComfyGizmo** takes over rotation when installed.
-- **Path of Valheiman** normally requires Hugin's Flight for the build camera. Servers can turn off **Require PoV Camera Node** in the Build Camera settings. Area repair uses its own repair-radius passive.
+- **Path of Valheiman** requires Hugin's Flight for the build camera and a repair-radius passive for area repair by default. Servers can waive either requirement under **99 - Mod Compatibility** with **Require PoV Camera Node** or **Require PoV Area Repair Node**. Homestead controls both ranges. If your server previously turned off the camera node requirement under Build Camera, set it to **Off** in the new section.
 - **AreaRepair** or **AzuAreaRepair** takes over area repair. **Circlet Extended** takes over the circlet light.
 
 Homestead's build camera is adapted from [Azumatt's BuildCameraCustomHammersEdition](https://github.com/AzumattDev/BuildCameraCustomHammersEdition). Turn off Homestead's build camera if you use the standalone version.

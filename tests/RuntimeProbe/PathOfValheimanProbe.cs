@@ -44,24 +44,30 @@ public sealed partial class Probe
             spawned.Add(value);
             return value;
         }
-        void Set(string type, string field, object value)
+        void SetEntry(ConfigEntryBase entry, object value)
         {
-            var entry = (ConfigEntryBase)mod.GetType("Homestead." + type).GetField(field, Any).GetValue(null);
             if (!settings.ContainsKey(entry)) settings.Add(entry, entry.BoxedValue);
             entry.BoxedValue = value is string text && entry.SettingType.IsEnum ? Enum.Parse(entry.SettingType, text) : value;
         }
+        void Set(string type, string field, object value) =>
+            SetEntry((ConfigEntryBase)mod.GetType("Homestead." + type).GetField(field, Any).GetValue(null), value);
         try
         {
-            var gate = (ConfigEntryBase)mod.GetType("Homestead.BuildCameraConfig").GetField("_requireHuginsFlight", Any).GetValue(null);
+            ConfigFile config = BepInEx.Bootstrap.Chainloader.PluginInfos["sighsorry.Homestead"].Instance.Config;
+            const string section = "99 - Mod Compatibility";
+            var cameraGate = config[section, "Require PoV Camera Node"];
+            var repairGate = config[section, "Require PoV Area Repair Node"];
             int Order(ConfigEntryBase entry) => (int)entry.Description.Tags.Select(tag => tag.GetType().GetField("Order")?.GetValue(tag)).Single(value => value != null);
-            Check(gate.DefaultValue.ToString() == "On" && gate.Definition.Section == "05 - Build Camera" &&
-                  gate.ConfigFile.Where(pair => pair.Key.Section == gate.Definition.Section && pair.Value != gate)
-                      .All(pair => Order(pair.Value) > Order(gate)), "camera node gate defaults On and sorts last in Build Camera");
+            Check(cameraGate.DefaultValue.ToString() == "On" && repairGate.DefaultValue.ToString() == "On" &&
+                  Order(cameraGate) > Order(repairGate), "compatibility settings default On and list the camera before area repair");
+            Check(!config.ContainsKey(new ConfigDefinition("05 - Build Camera", "Require PoV Camera Node")), "old camera setting is unbound");
             object sync = mod.GetType("Homestead.HomesteadPlugin").GetField("ConfigSync", Any).GetValue(null);
             var registered = (IEnumerable)AccessTools.Field(sync.GetType(), "allConfigs").GetValue(sync);
-            Check(registered.Cast<object>().Any(s => ReferenceEquals(s.GetType().GetProperty("BaseConfig").GetValue(s), gate) &&
-                  (bool)AccessTools.Field(s.GetType(), "SynchronizedConfig").GetValue(s)), "camera node gate registered with ServerSync");
-            Set("BuildCameraConfig", "_requireHuginsFlight", "On");
+            foreach (var gate in new[] { cameraGate, repairGate })
+                Check(registered.Cast<object>().Any(s => ReferenceEquals(s.GetType().GetProperty("BaseConfig").GetValue(s), gate) &&
+                      (bool)AccessTools.Field(s.GetType(), "SynchronizedConfig").GetValue(s)), gate.Definition.Key + " registered with ServerSync");
+            SetEntry(cameraGate, "On");
+            SetEntry(repairGate, "On");
             Check((bool)Call("PathOfValheimanCompat", "CameraUnlocked", player), "without PoV camera keeps existing policy");
             Check((bool)Call("PathOfValheimanCompat", "AreaRepairUnlocked", player), "without PoV area repair keeps existing policy");
             // Install the actual PoV repair postfix first, matching plugin load order.
@@ -123,14 +129,20 @@ public sealed partial class Probe
                 oldProgress = progressCache[player];
                 progressCache.Remove(player);
                 Check(!(bool)Call("PathOfValheimanCompat", "CameraUnlocked", player) && !(bool)Call("PathOfValheimanCompat", "AreaRepairUnlocked", player), "unprepared progression stays locked");
-                Set("BuildCameraConfig", "_requireHuginsFlight", "Off");
+                SetEntry(cameraGate, "Off");
                 Check((bool)Call("PathOfValheimanCompat", "CameraUnlocked", player) && !(bool)Call("PathOfValheimanCompat", "AreaRepairUnlocked", player),
                     "waiving Hugin's Flight permits only the camera before progression is loaded");
-                Set("BuildCameraConfig", "_requireHuginsFlight", "On");
+                SetEntry(repairGate, "Off");
+                Check((bool)Call("PathOfValheimanCompat", "CameraUnlocked", player) && (bool)Call("PathOfValheimanCompat", "AreaRepairUnlocked", player),
+                    "both node requirements can be waived before progression is loaded");
+                SetEntry(cameraGate, "On");
+                Check(!(bool)Call("PathOfValheimanCompat", "CameraUnlocked", player) && (bool)Call("PathOfValheimanCompat", "AreaRepairUnlocked", player),
+                    "waiving the repair passive permits only area repair");
+                SetEntry(repairGate, "On");
                 Check(!progressCache.Contains(player), "HUD/gate queries do not load or create progression");
                 object progress = Activator.CreateInstance(progressType, Any, null, new object[] { player }, null);
                 progressCache[player] = progress;
-                object stats = progressType.GetField("Stats").GetValue(progress);
+                object stats = progressType.GetProperty("Stats").GetValue(progress);
                 Type stat = TypeOf("Stat");
                 MethodInfo add = stats.GetType().GetMethod("Add", new[] { stat, typeof(float) });
                 void Clear() => stats.GetType().GetMethod("Clear").Invoke(stats, null);
@@ -161,14 +173,14 @@ public sealed partial class Probe
                 Check(!(bool)Call("ZoneBuildCamera", "EnableBuildMode"), "real camera entry blocked while locked");
                 var distance = AccessTools.Field(typeof(Player), "m_maxPlaceDistance");
                 float baseline = (float)distance.GetValue(player);
-                Set("BuildCameraConfig", "_requireHuginsFlight", "Off");
+                SetEntry(cameraGate, "Off");
                 Check((bool)Call("ZoneBuildCamera", "EnableBuildMode") && (float)distance.GetValue(player) == 25f,
                     "waived node allows real camera entry at Homestead's configured range");
                 string hint = (string)Call("ZoneBuildCamera", "EvaluateConditionText", player);
                 Check(hint == Localization.instance.Localize("$hs_build_camera_active"), "HUD shows active camera without Hugin's Flight");
                 Invoke("HuginFlight", "Start", player);
                 Check(!(bool)TypeOf("HuginFlight").GetProperty("Active").GetValue(null), "waiving the node still suppresses PoV's second camera");
-                Set("BuildCameraConfig", "_requireHuginsFlight", "On");
+                SetEntry(cameraGate, "On");
                 Call("ZoneBuildCamera", "Update");
                 Check(!(bool)Call("ZoneBuildCamera", "InBuildMode") && (float)distance.GetValue(player) == baseline,
                     "requiring the node again exits the active camera and restores ordinary range");
@@ -199,6 +211,15 @@ public sealed partial class Probe
                 Call("ZoneBuildCamera", "Update");
                 Check(!(bool)Call("ZoneBuildCamera", "InBuildMode") && (float)distance.GetValue(player) == withoutNodes, "passive refund exits camera and restores latest ordinary range");
                 Check(!(bool)Call("PathOfValheimanCompat", "AreaRepairUnlocked", player), "repair passive refund locks area repair");
+                Piece repairTool = player.GetBuildTool().m_pieces.Select(p => p.GetComponent<Piece>()).First(p => p && p.m_repairPiece);
+                Check(player.SetSelectedPiece(repairTool), "selected native hammer repair tool");
+                string repairLocked = Localization.instance.Localize("$hs_area_repair_need_pov");
+                Check((string)Call("ZoneAreaRepair", "GetStatusText", player) == repairLocked &&
+                      !(bool)Call("ZoneAreaRepair", "TryAreaRepair", player, hammer, repairTool), "missing repair passive blocks the repair action and shows its requirement");
+                SetEntry(repairGate, "Off");
+                string repairStatus = (string)Call("ZoneAreaRepair", "GetStatusText", player);
+                Check(repairStatus.Length > 0 && repairStatus != repairLocked &&
+                      (bool)Call("ZoneAreaRepair", "TryAreaRepair", player, hammer, repairTool), "waiving the repair passive updates the HUD and enables Homestead's repair action");
                 Add("HuginsFlight", 1f);
                 Set("BuildCameraConfig", "_enabled", "Off");
                 Check(!(bool)Call("ZoneBuildCamera", "EnableBuildMode"), "Homestead camera Off still blocks an unlocked passive");

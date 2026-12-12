@@ -50,12 +50,11 @@ internal static class PathOfValheimanCompat
             Type stats = assembly.GetType("PassiveTree.StatSet", throwOnError: true)!;
             Type stat = assembly.GetType("PassiveTree.Stat", throwOnError: true)!;
             MethodInfo peek = RequireMethod(progress, "Peek", progress, typeof(Player));
-            FieldInfo field = AccessTools.DeclaredField(progress, "Stats");
             MethodInfo has = AccessTools.DeclaredMethod(stats, "Has", [stat]);
-            if (field?.FieldType != stats || field.IsStatic || has == null || has.IsStatic || has.ReturnType != typeof(bool))
+            if (has == null || has.IsStatic || has.ReturnType != typeof(bool))
                 throw new MissingMemberException("Path of Valheiman progression contract");
-            _progressReady = ProgressQuery(peek, field, null, null);
-            _cameraUnlocked = ProgressQuery(peek, field, has, Enum.Parse(stat, "HuginsFlight"));
+            _progressReady = ProgressQuery(peek, stats, null, null);
+            _cameraUnlocked = ProgressQuery(peek, stats, has, Enum.Parse(stat, "HuginsFlight"));
 
             Type hugin = assembly.GetType("PassiveTree.HuginFlight", throwOnError: true)!;
             MethodInfo start = RequireMethod(hugin, "Start", typeof(void), typeof(Player));
@@ -98,18 +97,21 @@ internal static class PathOfValheimanCompat
         return method;
     }
 
-    private static Func<Player, bool> ProgressQuery(MethodInfo peek, FieldInfo field, MethodInfo? has, object? flag)
+    private static Func<Player, bool> ProgressQuery(MethodInfo peek, Type statSet, MethodInfo? has, object? flag)
     {
         var player = Expression.Parameter(typeof(Player));
         var progress = Expression.Variable(peek.ReturnType);
-        var stats = Expression.Variable(field.FieldType);
+        // PoV's getter resolves the effective stats for the player's active skill.
+        var readStats = Expression.Property(progress, "Stats");
+        if (readStats.Type != statSet) throw new MissingMemberException("Path of Valheiman Progress.Stats type");
+        var stats = Expression.Variable(statSet);
         Expression check = has == null ? Expression.Constant(true) : Expression.Call(stats, has, Expression.Constant(flag));
         return Expression.Lambda<Func<Player, bool>>(
             Expression.Block([progress, stats],
                 Expression.Assign(progress, Expression.Call(peek, player)),
                 Expression.Condition(Expression.Equal(progress, Expression.Constant(null, progress.Type)),
                     Expression.Constant(false),
-                    Expression.Block(Expression.Assign(stats, Expression.Field(progress, field)),
+                    Expression.Block(Expression.Assign(stats, readStats),
                         Expression.AndAlso(Expression.NotEqual(stats, Expression.Constant(null, stats.Type)), check)))), player).Compile();
     }
 
@@ -132,8 +134,8 @@ internal static class PathOfValheimanCompat
         try
         {
             return camera
-                ? _ownsCamera && (!BuildCameraConfig.RequireHuginsFlight || _cameraUnlocked!(player))
-                : _ownsRepair && _progressReady!(player) && _repairRange!() > 0.01f;
+                ? _ownsCamera && (!ModCompatibilityConfig.RequirePoVCameraNode || _cameraUnlocked!(player))
+                : _ownsRepair && (!ModCompatibilityConfig.RequirePoVAreaRepairNode || (_progressReady!(player) && _repairRange!() > 0.01f));
         }
         catch (Exception ex)
         {
@@ -201,7 +203,7 @@ internal static class PathOfValheimanCompat
         _harmony = null;
     }
 
-    // PoV 5.0.4 BuildingEconomy.PaidRequirements/Cost. Read the historical
+    // PoV BuildingEconomy.PaidRequirements/Cost. Read the historical
     // payment on the actual ZDO, including unloaded pieces and worlds where
     // PoV has since been removed. Never use the dismantler's current passives.
     internal static int GetRefundAmount(ZDO zdo, Piece.Requirement requirement)

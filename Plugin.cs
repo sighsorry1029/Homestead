@@ -24,7 +24,7 @@ namespace Homestead;
 public partial class HomesteadPlugin : BaseUnityPlugin
 {
     internal const string ModName = "Homestead";
-    internal const string ModVersion = "1.3.12";
+    internal const string ModVersion = "1.3.13";
     internal const string Author = "sighsorry";
     internal const string ModGUID = $"{Author}.{ModName}";
     internal const string DataStorageFolder = "Homestead";
@@ -251,6 +251,7 @@ public partial class HomesteadPlugin : BaseUnityPlugin
         PlacementControlConfig.Bind(this);
         BuildCameraConfig.Bind(this);
         BlueprintConfig.Bind(this);
+        ModCompatibilityConfig.Bind(this);
     }
 
     private void ReadConfigValues(object sender, FileSystemEventArgs e)

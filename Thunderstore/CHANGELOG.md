@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.13
+
+- Updated Path of Valheiman support to use the player's active skill stats. Servers can now waive the build camera and area repair unlocks independently under `99 - Mod Compatibility`. Both requirements default to On. Homestead still sets both ranges.
+- **Upgrading** — If you turned off `Require PoV Camera Node` under `05 - Build Camera`, turn it off again in the new section.
+- Homestead now checks for the blueprint folder once per second while watching it. File changes still trigger notifications as they happen.
+
 ## 1.3.12
 
 - Fixed the Dvergr circlet staying lit at zero durability when its light settings had never been changed. The light now goes out while the circlet is still equipped. Repairing it restores the light if its switch is on.

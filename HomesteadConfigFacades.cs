@@ -47,7 +47,7 @@ internal static class AreaRepairConfig
             "Area Repair Base Radius",
             0f,
             new ConfigDescription(
-                "Base radius in meters for Homestead area repair. This part does not require cozy comfort. Set both area repair radius values to 0 to disable area repair. With Path of Valheiman, its repair-radius effect unlocks this feature; these Homestead settings determine the radius, not further passive radius bonuses.",
+                "Base radius in meters for Homestead area repair, including when Path of Valheiman is installed. This part does not require cozy comfort. Set both area repair radius values to 0 to disable area repair.",
                 new AcceptableValueRange<float>(0f, 10f),
                 new ConfigurationManagerAttributes { Order = 990 }));
         _comfortRadiusScale = plugin.config(
@@ -631,7 +631,6 @@ internal static class BlueprintConfig
 internal static class BuildCameraConfig
 {
     private static ConfigEntry<HomesteadPlugin.Toggle> _enabled = null!;
-    private static ConfigEntry<HomesteadPlugin.Toggle> _requireHuginsFlight = null!;
     private static ConfigEntry<string> _toolBlacklist = null!;
     private static string? _cachedToolBlacklist;
     private static HashSet<string> _blockedTools = new(StringComparer.OrdinalIgnoreCase);
@@ -650,7 +649,6 @@ internal static class BuildCameraConfig
     private static ConfigEntry<float> _helmetLightOffsetUp = null!;
 
     public static bool Enabled => _enabled.Value.IsOn();
-    public static bool RequireHuginsFlight => _requireHuginsFlight.Value.IsOn();
     public static bool RequireCraftingStation => _requireCraftingStation.Value.IsOn();
     public static float ResourcePickupRange => Mathf.Clamp(_resourcePickupRange.Value, 0f, 100f);
     public static float ResourcePickupRangePerComfortLevel => Mathf.Clamp(_resourcePickupRangePerComfortLevel.Value, 0f, 10f);
@@ -786,15 +784,6 @@ internal static class BuildCameraConfig
                 null,
                 new ConfigurationManagerAttributes { Order = 900 }),
             synchronizedSetting: false);
-
-        _requireHuginsFlight = plugin.config(
-            "05 - Build Camera",
-            "Require PoV Camera Node",
-            HomesteadPlugin.Toggle.On,
-            new ConfigDescription(
-                "Require the Hugin's Flight node to use the build camera when Path of Valheiman is installed. Turn Off to use Homestead's normal camera requirements without unlocking the node.",
-                null,
-                new ConfigurationManagerAttributes { Order = 890 }));
 
         _helmetLightOffsetForward = plugin.config(
             "02 - Client",
@@ -999,6 +988,26 @@ internal static class DvergrCircletConfig
                 null,
                 new ConfigurationManagerAttributes { Order = 930 }),
             synchronizedSetting: false);
+    }
+}
+
+internal static class ModCompatibilityConfig
+{
+    private static ConfigEntry<HomesteadPlugin.Toggle> _requirePoVCameraNode = null!;
+    private static ConfigEntry<HomesteadPlugin.Toggle> _requirePoVAreaRepairNode = null!;
+
+    internal static bool RequirePoVCameraNode => _requirePoVCameraNode.Value.IsOn();
+    internal static bool RequirePoVAreaRepairNode => _requirePoVAreaRepairNode.Value.IsOn();
+
+    internal static void Bind(HomesteadPlugin plugin)
+    {
+        const string section = "99 - Mod Compatibility";
+        _requirePoVCameraNode = plugin.config(section, "Require PoV Camera Node", HomesteadPlugin.Toggle.On,
+            new ConfigDescription("When Path of Valheiman is installed, require Hugin's Flight to use Homestead's build camera. Turn Off to use the normal Homestead camera requirements.",
+                null, new ConfigurationManagerAttributes { Order = 1000 }));
+        _requirePoVAreaRepairNode = plugin.config(section, "Require PoV Area Repair Node", HomesteadPlugin.Toggle.On,
+            new ConfigDescription("When Path of Valheiman is installed, require its repair-radius effect to use Homestead's area repair. Turn Off to use area repair without the passive. Homestead sets the repair radius in both cases.",
+                null, new ConfigurationManagerAttributes { Order = 990 }));
     }
 }
 

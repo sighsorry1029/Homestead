@@ -7,6 +7,7 @@ namespace Homestead;
 
 internal static class ZoneBlueprintDirectoryWatcher
 {
+    private const float DirectoryCheckIntervalSeconds = 1f;
     private const float MissingDirectoryRetrySeconds = 2f;
     private const float WatcherRetrySeconds = 5f;
     private static readonly object ChangeLock = new();
@@ -14,7 +15,7 @@ internal static class ZoneBlueprintDirectoryWatcher
     private static readonly HashSet<string> PendingIconInvalidations = new(StringComparer.OrdinalIgnoreCase);
     private static FileSystemWatcher? _watcher;
     private static string _watcherPath = "";
-    private static float _nextRetryAt;
+    private static float _nextCheckAt;
     private static volatile bool _changePending;
     private static volatile bool _watcherFaulted;
     private static bool _rescanAfterWatcherReconnect;
@@ -38,7 +39,7 @@ internal static class ZoneBlueprintDirectoryWatcher
         }
 
         DisposeWatcher();
-        _nextRetryAt = 0f;
+        _nextCheckAt = 0f;
         _watcherFaulted = false;
         _rescanAfterWatcherReconnect = false;
     }
@@ -51,12 +52,12 @@ internal static class ZoneBlueprintDirectoryWatcher
             _watcherFaulted = false;
             DisposeWatcher();
             _rescanAfterWatcherReconnect = true;
-            _nextRetryAt = now + WatcherRetrySeconds;
+            _nextCheckAt = now + WatcherRetrySeconds;
             HomesteadPlugin.HomesteadLogger.LogDebug("Homestead blueprint directory watcher stopped unexpectedly; scheduled a watcher restart and post-reconnect full rescan.");
             return;
         }
 
-        if (now < _nextRetryAt)
+        if (now < _nextCheckAt)
         {
             return;
         }
@@ -71,10 +72,11 @@ internal static class ZoneBlueprintDirectoryWatcher
                 QueueFullRescan();
             }
 
-            _nextRetryAt = now + MissingDirectoryRetrySeconds;
+            _nextCheckAt = now + MissingDirectoryRetrySeconds;
             return;
         }
 
+        _nextCheckAt = now + DirectoryCheckIntervalSeconds;
         if (_watcher != null && string.Equals(_watcherPath, directory, StringComparison.OrdinalIgnoreCase))
         {
             return;
@@ -97,7 +99,6 @@ internal static class ZoneBlueprintDirectoryWatcher
             _watcher = watcher;
             _watcherPath = directory;
             watcher.EnableRaisingEvents = true;
-            _nextRetryAt = 0f;
             if (_rescanAfterWatcherReconnect)
             {
                 _rescanAfterWatcherReconnect = false;
@@ -108,7 +109,7 @@ internal static class ZoneBlueprintDirectoryWatcher
         {
             DisposeWatcher();
             _rescanAfterWatcherReconnect = true;
-            _nextRetryAt = now + WatcherRetrySeconds;
+            _nextCheckAt = now + WatcherRetrySeconds;
             HomesteadPlugin.HomesteadLogger.LogDebug($"Could not watch Homestead blueprint directory yet: {ex.Message}");
         }
     }
