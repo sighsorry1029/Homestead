@@ -20,6 +20,9 @@ internal sealed class ZoneAreaToolStatusHud : MonoBehaviour
     private string _buildCameraLine = "";
     private string _offsetHelp = "";
     private bool _largeStepHeld;
+    private string _rotationStepHelp = "";
+    private int _shownDivision;
+    private bool _stepModifierHeld;
     private string _placementHelp = "";
     private string _cameraHelp = "";
     private string _repairLine = "";
@@ -33,6 +36,7 @@ internal sealed class ZoneAreaToolStatusHud : MonoBehaviour
     private string? _renderedDvergrLine;
     private string? _renderedBuildCameraLine;
     private string? _renderedOffsetHelp;
+    private string? _renderedRotationStepHelp;
     private string? _renderedPlacementHelp;
     private string? _renderedCameraHelp;
     private string? _renderedRepairLine;
@@ -253,7 +257,7 @@ internal sealed class ZoneAreaToolStatusHud : MonoBehaviour
         }
 
         // Disabling the help config takes effect without waiting for a refresh.
-        if (!ClientConfig.HudControlsHelpEnabled && (_offsetHelp.Length > 0 || _placementHelp.Length > 0 || _cameraHelp.Length > 0))
+        if (!ClientConfig.HudControlsHelpEnabled && (_offsetHelp.Length > 0 || _rotationStepHelp.Length > 0 || _placementHelp.Length > 0 || _cameraHelp.Length > 0))
         {
             _placementHelp = _cameraHelp = "";
             _nextContextRefresh = 0f;
@@ -271,6 +275,7 @@ internal sealed class ZoneAreaToolStatusHud : MonoBehaviour
         {
             // Reflect a quick press or release without repeating camera and repair queries.
             if (_offsetHelp.Length > 0) changed |= UpdateOffsetHelp(refresh: false);
+            if (_rotationStepHelp.Length > 0) changed |= UpdateRotationStepHelp(refresh: false);
             return changed;
         }
         _nextContextRefresh = Time.unscaledTime + 0.35f;
@@ -317,6 +322,13 @@ internal sealed class ZoneAreaToolStatusHud : MonoBehaviour
                 }
             }
         }
+        if (ClientConfig.HudControlsHelpEnabled && !ZInput.IsGamepadActive() && ZonePlacementAdjust.CanShowRotationStep(player))
+            changed |= UpdateRotationStepHelp(refresh: true);
+        else if (_rotationStepHelp.Length > 0)
+        {
+            _rotationStepHelp = "";
+            changed = true;
+        }
         if (showOffset) changed |= UpdateOffsetHelp(refresh: true);
         else if (_offsetHelp.Length > 0)
         {
@@ -328,6 +340,27 @@ internal sealed class ZoneAreaToolStatusHud : MonoBehaviour
         _cameraHelp = camera;
         _repairLine = repair;
         return changed;
+    }
+
+    private bool UpdateRotationStepHelp(bool refresh)
+    {
+        int division = PlacementControlConfig.RotationDivision;
+        bool held = ZonePlacementInput.RotationStepHeld;
+        if (!refresh && held == _stepModifierHeld && division == _shownDivision) return false;
+        _shownDivision = division;
+        _stepModifierHeld = held;
+
+        string line = HomesteadLocalization.Format("hs_placement_rotation_step", FormatDegree(PlacementControlConfig.RotationStep));
+        if (PlacementControlConfig.CanCycleRotation)
+        {
+            line = HomesteadLocalization.Format("hs_placement_rotation_shortcut",
+                ConfigValueHelpers.FormatShortcut(PlacementControlConfig.RotationStepModifier), ZoneBlueprintToolIcons.MouseWheelInputLabel, line);
+            if (held) line += " " + HomesteadLocalization.Format("hs_placement_rotation_divisions", division);
+        }
+
+        if (_rotationStepHelp == line) return false;
+        _rotationStepHelp = line;
+        return true;
     }
 
     private bool UpdateOffsetHelp(bool refresh)
@@ -464,7 +497,8 @@ internal sealed class ZoneAreaToolStatusHud : MonoBehaviour
             _renderedPlacementLine != _placementLine ||
             _renderedDvergrLine != _dvergrLine ||
             _renderedBuildCameraLine != _buildCameraLine ||
-            _renderedOffsetHelp != _offsetHelp || _renderedPlacementHelp != _placementHelp || _renderedCameraHelp != _cameraHelp ||
+            _renderedOffsetHelp != _offsetHelp || _renderedRotationStepHelp != _rotationStepHelp ||
+            _renderedPlacementHelp != _placementHelp || _renderedCameraHelp != _cameraHelp ||
             _renderedRepairLine != _repairLine || _renderedBuildInfo != _showBuildInfo)
         {
             _renderedAreaLine = _areaLine;
@@ -472,11 +506,12 @@ internal sealed class ZoneAreaToolStatusHud : MonoBehaviour
             _renderedDvergrLine = _dvergrLine;
             _renderedBuildCameraLine = _buildCameraLine;
             _renderedOffsetHelp = _offsetHelp;
+            _renderedRotationStepHelp = _rotationStepHelp;
             _renderedPlacementHelp = _placementHelp;
             _renderedCameraHelp = _cameraHelp;
             _renderedRepairLine = _repairLine;
             _renderedBuildInfo = _showBuildInfo;
-            string placement = _showBuildInfo ? JoinLines(_areaLine, _placementLine, Dim(_offsetHelp), Dim(_placementHelp)) : "";
+            string placement = _showBuildInfo ? JoinLines(_areaLine, _placementLine, Dim(_offsetHelp), Dim(_rotationStepHelp), Dim(_placementHelp)) : "";
             string camera = _showBuildInfo ? JoinLines(Dim(_cameraHelp), _buildCameraLine, DimFormula(_repairLine)) : "";
             _renderedText = string.Join("\n\n", new[] { placement, camera, _dvergrLine }.Where(line => line.Length > 0));
         }
@@ -627,7 +662,7 @@ internal sealed class ZoneAreaToolStatusHud : MonoBehaviour
 
     private static string FormatDegree(float value)
     {
-        return value.ToString("0.#", CultureInfo.InvariantCulture);
+        return value.ToString("0.###", CultureInfo.InvariantCulture);
     }
 
     private static string FormatMeters(float value)

@@ -49,6 +49,7 @@ Install Homestead and BepInExPack with your mod manager. In multiplayer, every p
 | --- | --- |
 | Move a preview | Use the arrow keys or `PgUp` / `PgDn`. Hold `Alt` to move 5 m per press. |
 | Toggle grid snap | Press `F3`. Set hammer and cultivator spacing separately under **04 - Placement Controls**. |
+| Change rotation step | Hold `Alt` and scroll while placing a piece or blueprint. The HUD shows the angle and, while held, the number of divisions per turn. |
 | Tilt an ordinary piece | Scroll with `Mouse4` for X or `Mouse5` for Z. |
 | Copy rotation | Aim at a piece and press `[`. Press `]` to reset. |
 | Build camera | `B` toggles the camera. `N` locks the view on a point. Entry requires a nearby crafting station and 1 comfort by default. |
@@ -69,7 +70,8 @@ Install Homestead and BepInExPack with your mod manager. In multiplayer, every p
 - **Groundwork** takes priority while its planting grid is active. Homestead resumes snapping when you leave that mode if grid snap is on.
 - **CraftFrom / AzuCraftyBoxes** can pull missing materials from accessible nearby containers on confirmation. CraftFrom takes priority.
 - **Clan** allows restricted Area Save modes to include full members of your primary clan. Guests are excluded.
-- **Infinity Hammer** users choose which mod moves ordinary pieces with **Position Control Priority**. **ComfyGizmo** takes over rotation when installed.
+- **Infinity Hammer** users choose which mod moves ordinary pieces with **Position Control Priority**.
+- **ComfyGizmo** controls rotation for ordinary pieces. Homestead still controls blueprint and area tool rotation.
 - **Path of Valheiman** requires Hugin's Flight for the build camera and a repair-radius passive for area repair by default. Servers can waive either requirement under **99 - Mod Compatibility** with **Require PoV Camera Node** or **Require PoV Area Repair Node**. Homestead controls both ranges. If your server previously turned off the camera node requirement under Build Camera, set it to **Off** in the new section.
 - **AreaRepair** or **AzuAreaRepair** takes over area repair. **Circlet Extended** takes over the circlet light.
 

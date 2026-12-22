@@ -843,7 +843,11 @@ internal static class PlacementControlConfig
     private static ConfigEntry<float> _placementAdjustHorizontalStep = null!;
     private static ConfigEntry<float> _largeStep = null!;
     private static ConfigEntry<KeyboardShortcut> _largeStepModifier = null!;
-    private static ConfigEntry<float> _placementRotationStep = null!;
+    private static ConfigEntry<string> _rotationDivisions = null!;
+    private static ConfigEntry<KeyboardShortcut> _rotationStepModifier = null!;
+    private static int[] _divisions = [16];
+    private static int _divisionIndex;
+    private static int _initialDivisionIndex;
     private static ConfigEntry<KeyboardShortcut> _xRotationModifier = null!;
     private static ConfigEntry<KeyboardShortcut> _zRotationModifier = null!;
     private static ConfigEntry<KeyboardShortcut> _copyRotationHotkey = null!;
@@ -866,7 +870,10 @@ internal static class PlacementControlConfig
     public static float LargeStep => _largeStep.Value;
     public static KeyboardShortcut LargeStepModifier => _largeStepModifier.Value;
     public static bool LargeStepHeld => ConfigValueHelpers.IsShortcutHeld(LargeStepModifier, allowUnbound: false);
-    public static float RotationStep => RoundHalfDegree(Mathf.Clamp(_placementRotationStep.Value, 0.5f, 90f));
+    public static int RotationDivision => _divisions[_divisionIndex];
+    public static float RotationStep => 360f / RotationDivision;
+    public static KeyboardShortcut RotationStepModifier => _rotationStepModifier.Value;
+    public static bool CanCycleRotation => _divisions.Length > 1 && RotationStepModifier.MainKey != KeyCode.None;
     public static KeyboardShortcut XRotationModifier => _xRotationModifier.Value;
     public static KeyboardShortcut ZRotationModifier => _zRotationModifier.Value;
     public static KeyboardShortcut CopyRotationHotkey => _copyRotationHotkey.Value;
@@ -929,11 +936,19 @@ internal static class PlacementControlConfig
             new ConfigDescription("Hold this key to use the large step for horizontal and vertical placement. Set to None to disable the shortcut.",
                 null, new ConfigurationManagerAttributes { Order = 956 }),
             synchronizedSetting: false);
-        _placementRotationStep = plugin.config(
+        _rotationDivisions = plugin.config(
             "04 - Placement Controls",
-            "Rotation Step",
-            22.5f,
-            new ConfigDescription("Client-only rotation step in degrees shared by Area Save, Area Dismantle, blueprint yaw rotation, and ordinary hammer placement. While ComfyGizmo is loaded, ordinary hammer placement and its random rotation correction are left to ComfyGizmo; area and blueprint rotation remain unchanged. Values are rounded to 0.5 degree steps.", new AcceptableValueRange<float>(0.5f, 90f), new ConfigurationManagerAttributes { Order = 950 }),
+            "Rotation Divisions",
+            "64, 32, 24, 16, 12, 8, 6",
+            "Comma-separated divisions of a full turn (4–720). 8 = 45°, 12 = 30°, 16 = 22.5°, 32 = 11.25°, 64 = 5.625°. Starts at 16 if listed, otherwise the first valid value. Use one value for a fixed step. Applies to hammer pieces, blueprints and area tools. ComfyGizmo retains control of ordinary pieces.",
+            order: 950,
+            synchronizedSetting: false);
+        LoadRotationDivisions();
+        _rotationDivisions.SettingChanged += (_, _) => LoadRotationDivisions();
+        _rotationStepModifier = plugin.config(
+            "04 - Placement Controls", "Rotation Step Modifier", new KeyboardShortcut(KeyCode.LeftAlt),
+            "Hold and scroll up for a larger rotation step or down for a smaller one while placing a piece or blueprint. Wraps at either end. Area tools retain their resize controls. Set to None to disable switching.",
+            order: 945,
             synchronizedSetting: false);
         _xRotationModifier = plugin.config(
             "04 - Placement Controls", "X Rotation Modifier", new KeyboardShortcut(KeyCode.Mouse3),
@@ -953,10 +968,28 @@ internal static class PlacementControlConfig
             synchronizedSetting: false);
     }
 
-    private static float RoundHalfDegree(float value)
+    private static void LoadRotationDivisions()
     {
-        return Mathf.Round(value * 2f) / 2f;
+        var values = new HashSet<int>();
+        int first = 0;
+        foreach (string token in _rotationDivisions.Value.Split(','))
+        {
+            if (!int.TryParse(token, out int divisions) || divisions is < 4 or > 720) continue;
+            if (first == 0) first = divisions;
+            values.Add(divisions);
+        }
+
+        // Descending divisions give ascending angles. Never write wheel input back to the cfg.
+        if (values.Count == 0) values.Add(16);
+        _divisions = values.OrderByDescending(n => n).ToArray();
+        _initialDivisionIndex = Array.IndexOf(_divisions, values.Contains(16) ? 16 : first);
+        ResetRotationDivision();
     }
+
+    internal static void ResetRotationDivision() => _divisionIndex = _initialDivisionIndex;
+
+    internal static void CycleRotationDivision(float scroll) =>
+        _divisionIndex = (_divisionIndex + (scroll > 0 ? 1 : -1) + _divisions.Length) % _divisions.Length;
 }
 
 internal static class DvergrCircletConfig
@@ -1094,6 +1127,19 @@ internal static class ConfigValueHelpers
         }
 
         return IsModifierKeyHeld(shortcut.MainKey) && shortcut.Modifiers.All(IsModifierKeyHeld);
+    }
+
+    public static bool IsWheelModifierHeld(KeyboardShortcut shortcut)
+    {
+        // Leave unrelated wheel chords (e.g. Infinity Hammer's Shift+Alt) alone.
+        return IsShortcutHeld(shortcut, allowUnbound: false) &&
+               Allows(KeyCode.LeftShift, KeyCode.RightShift) &&
+               Allows(KeyCode.LeftControl, KeyCode.RightControl) &&
+               Allows(KeyCode.LeftAlt, KeyCode.RightAlt);
+
+        bool Allows(KeyCode left, KeyCode right) =>
+            shortcut.MainKey == left || shortcut.MainKey == right || !IsModifierKeyHeld(left) ||
+            shortcut.Modifiers.Contains(left) || shortcut.Modifiers.Contains(right);
     }
 
     public static bool IsShortcutDown(KeyboardShortcut shortcut)

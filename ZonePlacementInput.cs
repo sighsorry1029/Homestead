@@ -6,6 +6,11 @@ internal static class ZonePlacementInput
 {
     private const float InputEpsilon = 0.0001f;
 
+    internal static bool IsBlueprintPreview => ZoneBlueprintPlacementTool.IsActive || ZoneBlueprintStorePreviewTool.IsActive;
+
+    internal static bool RotationStepHeld => PlacementControlConfig.CanCycleRotation &&
+        ConfigValueHelpers.IsWheelModifierHeld(PlacementControlConfig.RotationStepModifier);
+
     public static bool IsHammerPlacement(Player? player)
     {
         PieceTable? table = player != null ? player.GetBuildTool() : null;
@@ -28,6 +33,12 @@ internal static class ZonePlacementInput
         }
 
         ZoneAreaCameraZoomGuard.SuppressWheelZoomThisFrame();
+        if (!ZInput.IsGamepadActive() && RotationStepHeld)
+        {
+            PlacementControlConfig.CycleRotationDivision(scroll);
+            return false;
+        }
+
         float deltaYaw = scroll > 0f ? PlacementControlConfig.RotationStep : -PlacementControlConfig.RotationStep;
         yaw = Mathf.Repeat(yaw + deltaYaw, 360f);
         return true;

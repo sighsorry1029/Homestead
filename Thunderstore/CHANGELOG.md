@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.1
+
+- Hold `Alt` and scroll up or down to cycle through larger or smaller rotation steps while placing a piece or blueprint. The list wraps both ways. Changing the step keeps the preview in place and preserves its rotation.
+- The HUD shows the step in degrees. Hold `Alt` to see the division count. Area Save and Area Dismantle keep their resize controls.
+- **Upgrading** — `Rotation Divisions` replaces `Rotation Step` under **04 - Placement Controls**. Old values do not carry over. To keep a fixed 5° step, enter `72` divisions per turn. Rebind `Alt` with `Rotation Step Modifier`.
+
 ## 1.4.0
 
 - Set grid spacing separately for building and planting. New configs use 0.1 m for the hammer and blueprints, and 1 m for the cultivator. Your existing `Grid Size` setting still controls the hammer. The HUD and key hints show the spacing for the equipped tool.

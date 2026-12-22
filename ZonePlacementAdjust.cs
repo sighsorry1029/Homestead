@@ -33,6 +33,9 @@ internal static class ZonePlacementAdjust
     private static bool _rotationWheelFilterInstalled;
     private static bool _hasTemporaryRotation;
     private static Quaternion _temporaryRotation = Quaternion.identity;
+    // The native yaw slot is integral. Keep its remainder separate from local tilt
+    // so changing divisions does not change the frame used by position nudges.
+    private static float _stepYawRemainder;
 
     internal static void Initialize(ManualLogSource logger)
     {
@@ -49,6 +52,7 @@ internal static class ZonePlacementAdjust
         _rotationStepPlayer = null;
         _inputPlayer = null;
         _rotationInputFrame = _rotationWheelFrame = -1;
+        PlacementControlConfig.ResetRotationDivision();
         ClearTemporaryRotation();
         ResetOffsets();
     }
@@ -78,7 +82,7 @@ internal static class ZonePlacementAdjust
             _rotationWheelFilterInstalled = index >= 0 && code.FindLastIndex(instruction => instruction.Calls(scroll)) == index;
             if (!_rotationWheelFilterInstalled)
             {
-                Log.LogWarning("Could not isolate native placement wheel input; Homestead X/Z wheel controls are disabled.");
+                Log.LogWarning("Could not isolate native placement wheel input; Homestead hammer wheel modifiers are disabled.");
                 return code;
             }
             code.InsertRange(index + 1, new[]
@@ -99,10 +103,13 @@ internal static class ZonePlacementAdjust
     {
         if (!IsLocalPlayer(player) || !player.InPlaceMode() || !ZonePlacementInput.IsHammerPlacement(player) || IsComfyGizmoLoaded()) return false;
         if (ZoneBlueprintSaveTool.IsActive || ZoneAreaDismantleTool.IsActive ||
-            ZoneBlueprintSnapPointTool.IsActive || ZoneBlueprintPlacementTool.IsActive) return false;
+            ZoneBlueprintSnapPointTool.IsActive || ZonePlacementInput.IsBlueprintPreview) return false;
         GameObject ghost = PlacementGhost(player);
         return ghost && !ShouldSkipGhost(ghost) && ghost.GetComponent<Piece>().m_canRotate;
     }
+
+    internal static bool CanShowRotationStep(Player player) =>
+        ZonePlacementInput.IsBlueprintPreview || (_rotationWheelFilterInstalled && CanAdjustRotation(player));
 
     internal static string GetRotationHelp(Player player)
     {
@@ -134,7 +141,8 @@ internal static class ZonePlacementAdjust
 
         bool x = ConfigValueHelpers.IsShortcutHeld(PlacementControlConfig.XRotationModifier, allowUnbound: false);
         bool z = ConfigValueHelpers.IsShortcutHeld(PlacementControlConfig.ZRotationModifier, allowUnbound: false);
-        float scroll = _rotationWheelFilterInstalled && (x || z) ? ZInput.GetMouseScrollWheel() : 0f;
+        bool cycle = !x && !z && ZonePlacementInput.RotationStepHeld;
+        float scroll = _rotationWheelFilterInstalled && (x || z || cycle) ? ZInput.GetMouseScrollWheel() : 0f;
         if (Mathf.Abs(scroll) > 0.001f)
         {
             _rotationWheelFrame = Time.frameCount;
@@ -144,6 +152,7 @@ internal static class ZonePlacementAdjust
         if (ConfigValueHelpers.IsShortcutDown(PlacementControlConfig.ResetRotationHotkey))
         {
             PlaceRotation(player) = 0;
+            _stepYawRemainder = 0f;
             _temporaryRotation = Quaternion.identity;
             _hasTemporaryRotation = true;
             _rotationWheelFrame = Time.frameCount;
@@ -159,7 +168,13 @@ internal static class ZonePlacementAdjust
         }
         else if (Mathf.Abs(scroll) > 0.001f)
         {
-            _temporaryRotation = GetAxisRotation() * Quaternion.AngleAxis(Mathf.Sign(scroll) * GetRotationStep(), x ? Vector3.right : Vector3.forward);
+            if (cycle)
+            {
+                PlacementControlConfig.CycleRotationDivision(scroll);
+                ApplyNativeRotationStep(player);
+                return;
+            }
+            _temporaryRotation *= Quaternion.AngleAxis(Mathf.Sign(scroll) * GetRotationStep(), x ? Vector3.right : Vector3.forward);
             _hasTemporaryRotation = true;
         }
     }
@@ -176,6 +191,7 @@ internal static class ZonePlacementAdjust
         Quaternion rotation = target.transform.rotation;
         float step = PlaceRotationDegrees(player);
         PlaceRotation(player) = Mathf.RoundToInt(rotation.eulerAngles.y / step);
+        _stepYawRemainder = 0f;
         // Keep the residual yaw as well as X/Z, including rotations between snap steps.
         _temporaryRotation = Quaternion.Inverse(Quaternion.Euler(0f, PlaceRotation(player) * step, 0f)) * rotation;
         _hasTemporaryRotation = true;
@@ -184,6 +200,7 @@ internal static class ZonePlacementAdjust
 
     private static void ClearTemporaryRotation()
     {
+        _stepYawRemainder = 0f;
         _hasTemporaryRotation = false;
         _temporaryRotation = Quaternion.identity;
     }
@@ -373,6 +390,12 @@ internal static class ZonePlacementAdjust
         {
             ApplyNativeRotationStep(__instance);
         }
+
+        private static void Postfix(Player __instance, bool __result)
+        {
+            // A successful vanilla copy replaces the yaw slot with its own value.
+            if (__result && IsLocalPlayer(__instance)) _stepYawRemainder = 0f;
+        }
     }
 
     [HarmonyPatch(typeof(Player), "Update")]
@@ -427,15 +450,16 @@ internal static class ZonePlacementAdjust
 
         float step = GetRotationStep();
         float oldStep = player.m_placeRotationDegrees;
-        if (Mathf.Abs(oldStep - step) <= 0.001f)
+        if (Mathf.Approximately(oldStep, step))
         {
             return;
         }
 
-        if (_rotationStepPlayer != player || Mathf.Abs(oldStep - _appliedRotationStep) > 0.001f)
+        if (_rotationStepPlayer != player || !Mathf.Approximately(oldStep, _appliedRotationStep))
         {
             _rotationStepPlayer = player;
             _previousRotationStep = oldStep;
+            _stepYawRemainder = 0f;
         }
 
         SetRotationStep(player, step);
@@ -453,11 +477,12 @@ internal static class ZonePlacementAdjust
         }
 
         // Another rotation mod may have taken over since our last write.
-        if (Mathf.Abs(player.m_placeRotationDegrees - _appliedRotationStep) <= 0.001f)
+        if (Mathf.Approximately(player.m_placeRotationDegrees, _appliedRotationStep))
         {
             SetRotationStep(player, _previousRotationStep);
         }
 
+        _stepYawRemainder = 0f;
         _rotationStepPlayer = null;
     }
 
@@ -466,13 +491,9 @@ internal static class ZonePlacementAdjust
         float oldStep = PlaceRotationDegrees(player);
         if (oldStep > 0.001f)
         {
-            float yaw = oldStep * PlaceRotation(player);
+            float yaw = oldStep * PlaceRotation(player) + _stepYawRemainder;
             PlaceRotation(player) = Mathf.RoundToInt(yaw / step);
-            if (_hasTemporaryRotation)
-            {
-                float roundedYaw = PlaceRotation(player) * step;
-                _temporaryRotation = Quaternion.AngleAxis(yaw - roundedYaw, Vector3.up) * _temporaryRotation;
-            }
+            _stepYawRemainder = yaw - PlaceRotation(player) * step;
         }
 
         PlaceRotationDegrees(player) = step;
@@ -497,18 +518,11 @@ internal static class ZonePlacementAdjust
             return;
         }
 
-        player.m_placeRotation = Random.Range(0, GetRotationSlotCount());
+        _stepYawRemainder = 0f;
+        player.m_placeRotation = Random.Range(0, PlacementControlConfig.RotationDivision);
     }
 
-    private static int GetRotationSlotCount()
-    {
-        return Mathf.Max(1, Mathf.CeilToInt(360f / GetRotationStep()));
-    }
-
-    private static float GetRotationStep()
-    {
-        return Mathf.Clamp(PlacementControlConfig.RotationStep, 0.5f, 90f);
-    }
+    private static float GetRotationStep() => PlacementControlConfig.RotationStep;
 
     private static void ResetOffsetsForGhost(string ghostName)
     {
@@ -625,7 +639,7 @@ internal static class ZonePlacementAdjust
 
     private static bool HasActiveAxisRotation()
     {
-        if (!_hasTemporaryRotation || Quaternion.Angle(_temporaryRotation, Quaternion.identity) <= 0.001f)
+        if (_stepYawRemainder == 0f && (!_hasTemporaryRotation || Quaternion.Angle(_temporaryRotation, Quaternion.identity) <= 0.001f))
         {
             return false;
         }
@@ -657,7 +671,11 @@ internal static class ZonePlacementAdjust
         if (hasAxisRotation && _axisRotationAppliedBeforeSnapThisUpdate)
         {
             // Keep nudges in the base placement frame, before Homestead's tilt.
-            offsetRotation *= Quaternion.Inverse(GetAxisRotation());
+            offsetRotation *= Quaternion.Inverse(_temporaryRotation);
+        }
+        else if (hasAxisRotation && _stepYawRemainder != 0f)
+        {
+            offsetRotation *= Quaternion.AngleAxis(_stepYawRemainder, Vector3.up);
         }
 
         Vector3 adjustedPosition = ghostTransform.position +
@@ -675,7 +693,9 @@ internal static class ZonePlacementAdjust
 
     private static Quaternion GetAxisRotation()
     {
-        return _temporaryRotation;
+        return _stepYawRemainder == 0f
+            ? _temporaryRotation
+            : Quaternion.AngleAxis(_stepYawRemainder, Vector3.up) * _temporaryRotation;
     }
 
     private static void RevalidateFinalPlacement(Player player, GameObject ghost)

@@ -92,6 +92,15 @@ public sealed partial class Probe : BaseUnityPlugin
             Valkyrie valkyrie = FindFirstObjectByType<Valkyrie>();
             if (valkyrie && Player.m_localPlayer.InIntro()) valkyrie.DropPlayer();
             while (Player.m_localPlayer.InCutscene() && Time.realtimeSinceStartup < deadline) yield return null;
+            // The skipped ride can end over open water. Use the game's distant teleport
+            // to load the starting meadow before the soil checks or HUD captures.
+            if ((placementOnly || gridOnly || rotationOnly) && ZoneSystem.instance.GetLocationIcon("StartTemple", out var spawn))
+            {
+                var actor = Player.m_localPlayer;
+                actor.SetGodMode(true);
+                actor.TeleportTo(new Vector3(spawn.x, 100f, spawn.z + 15f), Quaternion.identity, true);
+                while (actor && actor.IsTeleporting() && Time.realtimeSinceStartup < deadline) yield return null;
+            }
             yield return new WaitForSeconds(1f);
         }
         if (cfcOnly)
@@ -290,6 +299,9 @@ public sealed partial class Probe : BaseUnityPlugin
         return false;
     }
     private static bool RotationScroll(ref float __result) { __result = rotationScroll; return false; }
+    private static float BlueprintScroll(string axis) => axis == "Mouse ScrollWheel" ? rotationScroll : 0f;
+    private static System.Collections.Generic.IEnumerable<CodeInstruction> BlueprintWheelInput(System.Collections.Generic.IEnumerable<CodeInstruction> instructions) =>
+        Transpilers.MethodReplacer(instructions, AccessTools.Method("UnityEngine.Input:GetAxis"), AccessTools.Method(typeof(Probe), nameof(BlueprintScroll)));
     private static bool PriorityNudge(ref Vector3 __result) { __result = Vector3.right; return false; }
 
     private IEnumerator CheckRotationControls()
@@ -312,6 +324,13 @@ public sealed partial class Probe : BaseUnityPlugin
         ItemDrop.ItemData hammer = Equip("Hammer");
         yield return new WaitForSeconds(1f);
         Vector3 center = player.transform.position + Vector3.up * 1000f;
+        // No-build radii extend above the starting stones. Move the test floor
+        // horizontally if the intended wall target would still be protected.
+        for (int i = 0; i < 6 && Location.IsInsideNoBuildLocation(center + Vector3.forward * 3f); i++)
+        {
+            File.AppendAllText(report, "Moving rotation fixture outside a no-build zone.\n");
+            center += Vector3.forward * 16f;
+        }
         player.transform.position = center;
         player.GetComponent<Rigidbody>().position = center;
         player.GetComponent<Rigidbody>().linearVelocity = Vector3.zero;
@@ -321,7 +340,9 @@ public sealed partial class Probe : BaseUnityPlugin
         Type adjust = mod.GetType("Homestead.ZonePlacementAdjust");
         Type config = mod.GetType("Homestead.PlacementControlConfig");
         BepInEx.Configuration.ConfigEntryBase Setting(string name) => (BepInEx.Configuration.ConfigEntryBase)config.GetField(name, Any).GetValue(null);
-        Setting("_placementRotationStep").BoxedValue = 22.5f;
+        var divisions = Setting("_rotationDivisions");
+        string defaults = (string)divisions.BoxedValue;
+        float Step() => (float)AccessTools.Field(typeof(Player), "m_placeRotationDegrees").GetValue(player);
         var index = AccessTools.Field(typeof(Player), "m_placeRotation");
         var ghostField = AccessTools.Field(typeof(Player), "m_placementGhost");
         var updatePlacement = AccessTools.Method(typeof(Player), "UpdatePlacement");
@@ -344,6 +365,8 @@ public sealed partial class Probe : BaseUnityPlugin
         input.Patch(AccessTools.Method(helpers, "IsShortcutHeld"), prefix: new HarmonyMethod(typeof(Probe), nameof(RotationHeld)));
         input.Patch(AccessTools.Method(helpers, "IsShortcutDown"), prefix: new HarmonyMethod(typeof(Probe), nameof(RotationDown)));
         input.Patch(AccessTools.Method(typeof(ZInput), "GetMouseScrollWheel"), prefix: new HarmonyMethod(typeof(Probe), nameof(RotationScroll)));
+        var blueprintScroll = AccessTools.Method(mod.GetType("Homestead.ZonePlacementInput"), "ApplyYawScroll");
+        input.Patch(blueprintScroll, transpiler: new HarmonyMethod(typeof(Probe), nameof(BlueprintWheelInput)));
         GameObject target = null;
         GameObject placed = null;
         void Press(KeyCode held, KeyCode down, float scroll, bool takeInput = true)
@@ -360,6 +383,17 @@ public sealed partial class Probe : BaseUnityPlugin
         try
         {
             Check((bool)adjust.GetField("_rotationWheelFilterInstalled", Any).GetValue(null), "native wheel call isolated by transpiler");
+            object[] yaw = { 350f };
+            rotationHeld = KeyCode.LeftAlt; rotationScroll = 1f;
+            blueprintScroll.Invoke(null, yaw);
+            Check((float)yaw[0] == 350f && (int)config.GetProperty("RotationDivision", Any).GetValue(null) == 12,
+                "blueprint preview changes step without changing yaw");
+            rotationHeld = KeyCode.None;
+            blueprintScroll.Invoke(null, yaw);
+            Check((float)yaw[0] == 20f, "ordinary blueprint wheel applies new step across zero");
+            rotationHeld = KeyCode.LeftAlt; rotationScroll = -1f;
+            blueprintScroll.Invoke(null, yaw);
+            rotationHeld = KeyCode.None; rotationScroll = 0;
             if (BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue("bruce.valheim.comfymods.gizmo", out var gizmo))
             {
                 Type rotations = gizmo.Instance.GetType().Assembly.GetType("ComfyGizmo.RotationManager");
@@ -371,8 +405,53 @@ public sealed partial class Probe : BaseUnityPlugin
                 Check((int)index.GetValue(player) == 1, "Gizmo wheel is not suppressed by Homestead");
                 Check(Same(Ghost().transform.rotation, (Quaternion)rotations.GetMethod("GetRotation").Invoke(null, null)), "native ghost uses actual Gizmo quaternion through both transpilers");
                 Check((string)Call("ZonePlacementAdjust", "GetRotationHelp", player) == "", "Homestead rotation help hidden for Gizmo");
+                Press(KeyCode.LeftAlt, KeyCode.None, 1f);
+                Check(!(bool)Call("ZonePlacementAdjust", "CanShowRotationStep", player) &&
+                      (int)config.GetProperty("RotationDivision", Any).GetValue(null) == 16, "Gizmo retains the ordinary Alt wheel");
                 yield break;
             }
+            Press(KeyCode.None, KeyCode.None, 1f);
+            var initial = Ghost().transform.rotation;
+            Check(Step() == 22.5f && Same(initial, Quaternion.Euler(0, 22.5f, 0)), "starts at 16 divisions");
+            adjust.GetField("_horizontalOffset", Any).SetValue(null, Vector3.right);
+            GhostUpdate();
+            Vector3 beforeCycle = Ghost().transform.position;
+            Press(KeyCode.LeftAlt, KeyCode.None, 1f);
+            updatePlacement.Invoke(player, new object[] { true, 0.016f });
+            GhostUpdate();
+            Check(Step() == 30f && Same(initial, Ghost().transform.rotation) && Vector3.Distance(beforeCycle, Ghost().transform.position) < 0.001f,
+                "Alt wheel changes step once without rotating or moving a nudged wall");
+            adjust.GetField("_horizontalOffset", Any).SetValue(null, Vector3.zero);
+            Press(KeyCode.None, KeyCode.None, 1f);
+            Check(Same(Ghost().transform.rotation, Quaternion.Euler(0, 52.5f, 0)), "next wheel advances from original yaw");
+            foreach (float expected in new[] { 45f, 60f, 5.625f })
+            {
+                Press(KeyCode.LeftAlt, KeyCode.None, 1f);
+                Check(Step() == expected && Same(Ghost().transform.rotation, Quaternion.Euler(0, 52.5f, 0)), "cycle forward to " + expected);
+            }
+            Press(KeyCode.LeftAlt, KeyCode.None, -1f);
+            Check(Step() == 60f, "cycle backward wraps to 60 degrees");
+            divisions.BoxedValue = "32, junk, 32, 721, 3, 16";
+            GhostUpdate();
+            Check(Step() == 22.5f, "edited list prefers 16");
+            Press(KeyCode.LeftAlt, KeyCode.None, -1f);
+            Check(Step() == 11.25f, "fractional step is exact");
+            Press(KeyCode.LeftAlt, KeyCode.None, -1f);
+            Check(Step() == 22.5f, "duplicate and invalid divisions skipped");
+            divisions.BoxedValue = "invalid,0,721";
+            GhostUpdate();
+            Check(Step() == 22.5f && !(bool)config.GetProperty("CanCycleRotation", Any).GetValue(null), "invalid list falls back to fixed vanilla step");
+            divisions.BoxedValue = "719, 720";
+            GhostUpdate();
+            Check(Step() > 0.5f && Step() < 0.501f, "first valid division starts a list without 16");
+            Press(KeyCode.LeftAlt, KeyCode.None, -1f);
+            Check(Step() == 0.5f, "adjacent high division counts select distinct steps");
+            divisions.BoxedValue = defaults;
+            Setting("_rotationStepModifier").BoxedValue = new BepInEx.Configuration.KeyboardShortcut(KeyCode.None);
+            Press(KeyCode.LeftAlt, KeyCode.None, 1f);
+            Check(Step() == 22.5f && Same(Ghost().transform.rotation, Quaternion.Euler(0, 75f, 0)), "unbound step modifier leaves native rotation available");
+            Setting("_rotationStepModifier").BoxedValue = new BepInEx.Configuration.KeyboardShortcut(KeyCode.LeftAlt);
+            Press(KeyCode.None, KeyCode.RightBracket, 0f);
             Press(KeyCode.Mouse3, KeyCode.None, 1f);
             Check((int)index.GetValue(player) == 0 && Same(Ghost().transform.rotation, Quaternion.Euler(22.5f, 0, 0)), "X side button rotates X only, native Y unchanged");
             updatePlacement.Invoke(player, new object[] { true, 0.016f });
@@ -388,10 +467,15 @@ public sealed partial class Probe : BaseUnityPlugin
                   snapHit.collider == floor.GetComponent<Collider>(), "manual-snap fixture ray hits floor");
             Check(Vector3.Distance(Ghost().transform.TransformPoint(snapPoints[0].localPosition), snapHit.point) < 0.01f,
                 "native manual snap uses the tilted quaternion before computing position");
+            Press(KeyCode.LeftAlt, KeyCode.None, -1f);
+            Check(Step() == 15f && Same(Ghost().transform.rotation, Quaternion.Euler(22.5f, 0, 0)) &&
+                  Vector3.Distance(Ghost().transform.TransformPoint(snapPoints[0].localPosition), snapHit.point) < 0.01f,
+                  "division change preserves manual snap and local tilt");
+            Press(KeyCode.LeftAlt, KeyCode.None, 1f);
             snapIndex.SetValue(player, -1);
             GhostUpdate();
             var existingPieces = new System.Collections.Generic.HashSet<int>(FindObjectsByType<Piece>(FindObjectsSortMode.None).Select(p => p.GetInstanceID()));
-            Check(player.TryPlacePiece(wall), "native TryPlacePiece accepts tilted wall");
+            Check(player.TryPlacePiece(wall), "native TryPlacePiece accepts tilted wall, status " + player.GetPlacementStatus());
             placed = FindObjectsByType<Piece>(FindObjectsSortMode.None).First(p => !existingPieces.Contains(p.GetInstanceID()) && p.name.StartsWith("woodwall")).gameObject;
             Check(Same(placed.transform.rotation, Quaternion.Euler(22.5f, 0, 0)) && Same(placed.GetComponent<ZNetView>().GetZDO().GetRotation(), placed.transform.rotation),
                 "placed instance and original ZDO retain preview rotation without applying input twice");
@@ -423,10 +507,10 @@ public sealed partial class Probe : BaseUnityPlugin
             Quaternion copied = Ghost().transform.rotation;
             GhostUpdate();
             Check(Same(Ghost().transform.rotation, copied), "copy survives repeat ghost evaluation");
-            Setting("_placementRotationStep").BoxedValue = 10f;
+            divisions.BoxedValue = "36";
             GhostUpdate();
-            Check(Same(Ghost().transform.rotation, copied), "live rotation step change preserves copied quaternion");
-            Setting("_placementRotationStep").BoxedValue = 22.5f;
+            Check(Step() == 10f && Same(Ghost().transform.rotation, copied), "live rotation step change preserves copied quaternion");
+            divisions.BoxedValue = defaults;
             GhostUpdate();
             Check(player.SetSelectedPiece(ZNetScene.instance.GetPrefab("wood_beam").GetComponent<Piece>()), "switch to another ordinary piece");
             GhostUpdate();
@@ -454,6 +538,8 @@ public sealed partial class Probe : BaseUnityPlugin
             File.AppendAllText(report, $"Camera copy: eyeDistance={Vector3.Distance(player.GetEyePoint(), target.transform.position)}, active={Ghost().activeInHierarchy}, angleError={Quaternion.Angle(Ghost().transform.rotation, target.transform.rotation)}, maxRange={player.m_maxPlaceDistance}\n");
             Check(Vector3.Distance(player.GetEyePoint(), target.transform.position) > 20f && Same(Ghost().transform.rotation, target.transform.rotation), "build-camera copy uses camera origin rather than distant player's eye");
             Call("ZoneBuildCamera", "DisableBuildMode");
+            station.BoxedValue = station.DefaultValue;
+            comfort.BoxedValue = comfort.DefaultValue;
             target.transform.position = targetPosition; target.transform.rotation = copied;
             Physics.SyncTransforms();
             Aim(target.GetComponentInChildren<Collider>().bounds.center);
@@ -489,8 +575,84 @@ public sealed partial class Probe : BaseUnityPlugin
             Check(player.SetSelectedPiece(wall), "return to hammer wall");
             Aim(center + Vector3.forward * 3f); GhostUpdate();
             Press(KeyCode.Mouse3, KeyCode.None, 1f);
+            Press(KeyCode.LeftAlt, KeyCode.None, -1f);
             Call("ZonePlacementAdjust", "ResetForWorldSession");
-            Check(!(bool)adjust.GetField("_hasTemporaryRotation", Any).GetValue(null) && adjust.GetField("_inputPlayer", Any).GetValue(null) == null, "session cleanup releases input and quaternion state");
+            Check(!(bool)adjust.GetField("_hasTemporaryRotation", Any).GetValue(null) && adjust.GetField("_inputPlayer", Any).GetValue(null) == null &&
+                  (int)config.GetProperty("RotationDivision", Any).GetValue(null) == 16, "session cleanup releases input and resets the division");
+
+            rotationHeld = rotationDown = KeyCode.None; rotationScroll = 0;
+            string language = Localization.instance.GetSelectedLanguage();
+            void LoadLanguage(string value)
+            {
+                AccessTools.Method(typeof(Localization), "Clear").Invoke(Localization.instance, null);
+                Localization.instance.SetupLanguage(value);
+            }
+            try
+            {
+                LoadLanguage("Korean");
+                EnvMan.instance.m_debugTimeOfDay = true;
+                EnvMan.instance.m_debugTime = 0.45f;
+                EnvMan.instance.SetForceEnvironment("Clear");
+                // Return to real terrain for the rendered HUD instead of the floating test collider.
+                if (!ZoneSystem.instance.GetLocationIcon("StartTemple", out Vector3 spot)) spot = center;
+                spot += Vector3.forward * 39f;
+                void MoveTo(Vector3 position)
+                {
+                    player.transform.position = position;
+                    player.GetComponent<Rigidbody>().position = position;
+                    player.GetComponent<Rigidbody>().linearVelocity = Vector3.zero;
+                }
+                spot.y = 90f;
+                MoveTo(spot);
+                yield return new WaitForSeconds(3f);
+                // Find an unobstructed, level view around the spawn clearing.
+                int obstacles = LayerMask.GetMask("Default", "static_solid", "piece");
+                for (int i = 0; i < 48; i++)
+                {
+                    Vector3 p = spot + new Vector3(i % 8 * 5 - 18, 0f, -(i / 8) * 4);
+                    if (!Heightmap.GetHeight(p, out float y) || y < 31f ||
+                        !Heightmap.GetHeight(p + Vector3.forward * 3, out float y2) || Mathf.Abs(y - y2) > 0.5f) continue;
+                    p.y = y;
+                    if (Location.IsInsideNoBuildLocation(p + Vector3.forward * 2.6f)) continue;
+                    if (Physics.CheckBox(p + Vector3.up * 2f, new Vector3(3, 1.9f, 5), Quaternion.identity, obstacles)) continue;
+                    spot = p;
+                    break;
+                }
+                spot.y = ZoneSystem.instance.GetGroundHeight(spot) + 0.3f;
+                MoveTo(spot);
+                yield return new WaitForSeconds(2f);
+                Hud.CloseBuildUi();
+                Check(player.SetSelectedPiece(wall), "wall reselected for HUD");
+                index.SetValue(player, 2);
+                yield return new WaitForSeconds(0.6f);
+                player.transform.rotation = Quaternion.identity;
+                camera.position = player.transform.position + new Vector3(1.25f, 3.2f, -3f);
+                camera.LookAt(player.transform.position + Vector3.forward * 2.6f);
+                Physics.SyncTransforms();
+                GhostUpdate();
+                var hudCanvas = Hud.instance.m_buildHud.GetComponentInParent<Canvas>().rootCanvas;
+                hudType.GetField("_nextContextRefresh", Any).SetValue(hudState, 0f);
+                mod.GetType("Homestead.ZoneBuildCamera").GetField("_nextConditionRefresh", Any).SetValue(null, 0f);
+                void Shot(string name, string expected, bool held)
+                {
+                    hudType.GetMethod("Update", Any).Invoke(hudState, null);
+                    label.ForceMeshUpdate();
+                    string text = label.GetParsedText();
+                    File.AppendAllText(report, text + "\n");
+                    Check(text.Contains(expected) && text.Contains("분할)") == held && !label.isTextTruncated &&
+                          label.preferredWidth <= label.rectTransform.rect.width, "rotation HUD " + name);
+                    CaptureUi(hudCanvas, name + ".png", camera.GetComponent<Camera>());
+                }
+                Shot("rotation-normal-ko", "회전 간격 22.5°", false);
+                rotationHeld = KeyCode.LeftAlt;
+                Shot("rotation-alt-ko", "22.5° (16분할)", true);
+                Press(KeyCode.LeftAlt, KeyCode.None, 1f);
+                Shot("rotation-next-ko", "30° (12분할)", true);
+                rotationHeld = KeyCode.None;
+                rotationScroll = 0f;
+                Shot("rotation-release-ko", "회전 간격 30°", false);
+            }
+            finally { LoadLanguage(language); }
         }
         finally
         {
@@ -1130,8 +1292,8 @@ public sealed partial class Probe : BaseUnityPlugin
         var config = mod.GetType("Homestead.PlacementControlConfig");
         BepInEx.Configuration.ConfigEntryBase Setting(string name) =>
             (BepInEx.Configuration.ConfigEntryBase)config.GetField(name, Any).GetValue(null);
-        var rotationStep = Setting("_placementRotationStep");
-        rotationStep.BoxedValue = 22.5f;
+        var divisions = Setting("_rotationDivisions");
+        divisions.BoxedValue = "16";
         AccessTools.Field(typeof(Player), "m_noPlacementCost").SetValue(player, true);
         void SwitchTool(ItemDrop.ItemData item)
         {
@@ -1181,9 +1343,10 @@ public sealed partial class Probe : BaseUnityPlugin
         yield return null;
         Piece wall = ZNetScene.instance.GetPrefab("woodwall").GetComponent<Piece>();
         Check(player.SetSelectedPiece(wall), "select ordinary hammer wall");
-        rotationStep.BoxedValue = 5f;
+        divisions.BoxedValue = "72";
         updateGhost.Invoke(player, new object[] { false });
-        Check((float)step.GetValue(player) == 5f, "hammer uses configured 5-degree rotation step");
+        Check((float)step.GetValue(player) == 5f, $"hammer uses configured 5-degree rotation step (actual {step.GetValue(player)}, " +
+              $"table {player.GetBuildTool()?.name}, alive {!player.IsDead()}, divisions {divisions.BoxedValue}, selected {config.GetProperty("RotationDivision", Any).GetValue(null)})");
         rotation.SetValue(player, 18);
         SwitchTool(cultivator);
         Check((float)step.GetValue(player) == 22.5f && (int)rotation.GetValue(player) == 4,
@@ -2470,7 +2633,7 @@ public sealed partial class Probe : BaseUnityPlugin
         Check(!(bool)type.GetProperty("InputBlocked", Any).GetValue(null), "recreated UI releases input");
     }
 
-    private void CaptureUi(Canvas canvas, string name)
+    private void CaptureUi(Canvas canvas, string name, Camera scene = null)
     {
         // Batchmode has no usable screen backbuffer. Render the actual existing
         // canvas through an isolated camera, then restore its original settings.
@@ -2493,6 +2656,22 @@ public sealed partial class Probe : BaseUnityPlugin
         Texture2D texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
         try
         {
+            if (scene)
+            {
+                // Render the game view without motion blur from the fixture's camera teleport.
+                var world = new GameObject("Probe world camera", typeof(Camera)).GetComponent<Camera>();
+                try
+                {
+                    world.CopyFrom(scene);
+                    world.enabled = false;
+                    world.nearClipPlane = 1.6f;
+                    world.transform.SetPositionAndRotation(scene.transform.position, scene.transform.rotation);
+                    world.targetTexture = target;
+                    world.Render();
+                }
+                finally { Destroy(world.gameObject); }
+                camera.clearFlags = CameraClearFlags.Depth;
+            }
             camera.targetTexture = target;
             canvas.renderMode = RenderMode.ScreenSpaceCamera;
             canvas.worldCamera = camera;
@@ -2503,6 +2682,14 @@ public sealed partial class Probe : BaseUnityPlugin
             texture.ReadPixels(new Rect(0, 0, width, height), 0, 0);
             texture.Apply();
             File.WriteAllBytes(Path.Combine(ProbePaths.Capture, name), texture.EncodeToPNG());
+            if (scene)
+            {
+                int w = width * 2 / 5, h = height * 2 / 5;
+                var panel = new Texture2D(w, h, TextureFormat.RGB24, false);
+                panel.ReadPixels(new Rect(0, height - h, w, h), 0, 0);
+                File.WriteAllBytes(Path.Combine(ProbePaths.Capture, "hud-" + name), panel.EncodeToPNG());
+                Destroy(panel);
+            }
         }
         finally
         {
