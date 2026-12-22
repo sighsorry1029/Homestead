@@ -208,8 +208,9 @@ internal static class ZonePlacementAdjust
                 // Check the final position after the grid and other normal-priority postfixes.
                 if (ZoneGridSnap.IsActive &&
                     ZoneGridSnap.IsLocalPlacementContext(__instance) &&
-                    !ZonePlacementInput.IsHammerPlacement(__instance) &&
-                    !ShouldSkipGhost(__instance.m_placementGhost))
+                    (ZoneGridSnap.IsCultivator(__instance)
+                        ? !GroundworkCompat.OwnsPlantingGrid(__instance)
+                        : !ZonePlacementInput.IsHammerPlacement(__instance) && !ShouldSkipGhost(__instance.m_placementGhost)))
                 {
                     RevalidateFinalPlacement(__instance, __instance.m_placementGhost);
                 }

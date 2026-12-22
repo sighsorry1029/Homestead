@@ -210,10 +210,9 @@ public sealed partial class Probe
                 "same shared name on a different prefab neither funds nor enters an exact material deposit");
 
             string planPath = (string)Call("ZoneBlueprintCommands", "GetBlueprintPath", "cfc_material_probe");
-            Check(Path.GetFullPath(planPath).StartsWith(Path.GetFullPath(Paths.GameRootPath), StringComparison.OrdinalIgnoreCase),
-                "blueprint fixture path stays inside isolated runtime");
+            Check(ProbePaths.InSave(planPath), "blueprint fixture path stays inside isolated save directory");
             Directory.CreateDirectory(Path.GetDirectoryName(planPath));
-            File.Copy(Path.Combine(Paths.GameRootPath, "probe.blueprint"), planPath, true);
+            File.Copy(Path.Combine(ProbePaths.Log, "probe.blueprint"), planPath, true);
             Container planChest = protectedOthers[0];
             planChest.GetInventory().RemoveAll();
             Component anchor = planChest.GetComponent(mod.GetType("Homestead.ZoneBlueprintPlanAnchor", true));

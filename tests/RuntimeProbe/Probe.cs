@@ -19,20 +19,19 @@ public sealed partial class Probe : BaseUnityPlugin
     private Sprite[] uiSpritesBeforeShutdown;
     private UnityEngine.Object borrowedUiFont;
     private const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
+    private bool isolated;
     private void Awake()
     {
-        string root = Paths.GameRootPath;
-        if (root.Contains("artifacts") && File.Exists(Path.Combine(root, "homestead-probe.enabled")))
-            Utils.SetSaveDataPath(Path.Combine(root, "saves"));
+        isolated = ProbePaths.Start("HomesteadProbe");
     }
     private IEnumerator Start()
     {
         string root = Paths.GameRootPath;
         // Never run destructive fixtures in an ordinary game installation.
-        if (!root.Contains("artifacts") || !File.Exists(Path.Combine(root, "homestead-probe.enabled"))) yield break;
-        report = Path.Combine(root, "probe.txt");
+        if (!isolated) yield break;
+        report = Path.Combine(ProbePaths.Log, "probe.txt");
         File.WriteAllText(report, "Original Unity/game DLL runtime probe\n");
-        Check(Path.GetFullPath(Utils.GetSaveDataPath(FileHelpers.FileSource.Local)).TrimEnd(Path.DirectorySeparatorChar) == Path.GetFullPath(Path.Combine(root, "saves")), "isolated save directory");
+        Check(string.Equals(Path.GetFullPath(Utils.GetSaveDataPath(FileHelpers.FileSource.Local)).TrimEnd(Path.DirectorySeparatorChar), ProbePaths.Save, StringComparison.OrdinalIgnoreCase), "isolated save directory");
         using (var hash = System.Security.Cryptography.SHA256.Create())
             File.AppendAllText(report, "Homestead SHA256 " + BitConverter.ToString(hash.ComputeHash(File.ReadAllBytes(Path.Combine(root, "BepInEx/plugins/Homestead.dll")))).Replace("-", "").ToLowerInvariant() + "\n");
         mod = AppDomain.CurrentDomain.GetAssemblies().Single(a => a.GetName().Name == "Homestead");
@@ -63,6 +62,13 @@ public sealed partial class Probe : BaseUnityPlugin
             try
             {
                 Check(startup, "main-menu startup object available");
+                if (Environment.GetCommandLineArgs().Contains("-homestead-config-probe"))
+                {
+                    CheckConfigLocalization();
+                    File.AppendAllText(report, "COMPLETE config localization\n");
+                    Application.Quit();
+                    yield break;
+                }
                 PlayerProfile profile = new PlayerProfile("homestead_probe", FileHelpers.FileSource.Local);
                 profile.SetName("Homestead Probe");
                 profile.Save();
@@ -670,6 +676,8 @@ public sealed partial class Probe : BaseUnityPlugin
         Type placementConfig = mod.GetType("Homestead.PlacementControlConfig");
         var priority = (BepInEx.Configuration.ConfigEntryBase)placementConfig.GetField("_positionControlPriority", Any).GetValue(null);
         var positionEnabled = (BepInEx.Configuration.ConfigEntryBase)placementConfig.GetField("_placementAdjustEnabled", Any).GetValue(null);
+        var gridSpacing = (BepInEx.Configuration.ConfigEntry<float>)placementConfig.GetField("_gridSnapSize", Any).GetValue(null);
+        float oldGridSpacing = gridSpacing.Value;
         object oldPriority = priority.BoxedValue, oldPositionEnabled = positionEnabled.BoxedValue;
         try
         {
@@ -694,6 +702,7 @@ public sealed partial class Probe : BaseUnityPlugin
             Ih("MoveRight", 0.1f);
             Check(Mathf.Abs(Offset().x - 0.2f) < 0.001f && (bool)Call("InfinityHammerCompat", "OwnsOrdinaryPosition", player), "IH Enabled off still retains actual movement ownership");
             enabled.BoxedValue = oldEnabled;
+            gridSpacing.Value = 0.5f;
             gridActive.SetValue(null, true);
             Vector3 unsnapped = new Vector3(1.24f, 50.123f, -1.24f);
             void CheckPaused(string reason)
@@ -728,7 +737,9 @@ public sealed partial class Probe : BaseUnityPlugin
             object gridShortcut = placementConfig.GetProperty("GridSnapToggleHotkey").GetValue(null);
             string pausedHelp = string.Format((string)Call("HomesteadLocalization", "Text", "hs_placement_tooltip_grid_infinity_hammer"),
                 Call("ConfigValueHelpers", "FormatShortcut", gridShortcut));
-            Check(label.text.Contains("Infinity Hammer") && label.text.Contains(pausedHelp) && label.text.Contains("θ 45") && !label.text.Contains("X 0 | Y 0"), "HUD explains delegated position and paused grid, retaining rotation");
+            Check(label.text.Contains("Infinity Hammer") && label.text.Contains(pausedHelp) && label.text.Contains("θ 45") &&
+                !label.text.Contains("X 0 | Y 0") && !label.text.Contains("PgUp/PgDn"),
+                "HUD hides Homestead movement help during delegated positioning, retaining rotation and paused grid");
             CaptureUi(Hud.instance.m_buildHud.GetComponentInParent<Canvas>().rootCanvas, "infinityhammer-hud.png");
             Ih("Freeze", center);
             void CheckGuard(string context, bool customTool = true, bool canAdjust = true)
@@ -771,7 +782,8 @@ public sealed partial class Probe : BaseUnityPlugin
             Call("ZoneAreaToolStatusHud", "ShowDefaultPlacement", Vector3.right * step, 0f, 45f, 0f, 0f, true);
             hudType.GetField("_nextContextRefresh", Any).SetValue(hud, 0f);
             hudType.GetMethod("Update", Any).Invoke(hud, null);
-            Check(label.text.Contains("PgUp/PgDn") && label.text.Contains("X +") && !label.text.Contains("Infinity Hammer"),
+            Check(label.text.Contains("PgUp/PgDn") && label.text.Contains("Alt</color>: 5m") &&
+                label.text.Contains("X +") && !label.text.Contains("Infinity Hammer"),
                 "Homestead priority restores XYZ and movement help without IH pause notice");
             KeyHints hints = FindFirstObjectByType<KeyHints>();
             FieldInfo hintsEnabled = AccessTools.Field(typeof(KeyHints), "m_keyHintsEnabled");
@@ -823,7 +835,7 @@ public sealed partial class Probe : BaseUnityPlugin
             Call("ZoneBlueprintPlacementTool", "Activate", player, "sample_001");
             try { CheckGuard("blueprint preview"); }
             finally { Call("ZoneBlueprintPlacementTool", "Deactivate"); }
-            object blueprint = Call("ZoneBlueprintFileFormat", "ReadFile", Path.Combine(Paths.GameRootPath, "probe.blueprint"));
+            object blueprint = Call("ZoneBlueprintFileFormat", "ReadFile", Path.Combine(ProbePaths.Log, "probe.blueprint"));
             Call("ZoneBlueprintStorePreviewTool", "ActivateListing", "probe", blueprint);
             try { CheckGuard("store listing preview while ordinary wall selected"); }
             finally { Call("ZoneBlueprintStorePreviewTool", "DeactivateActive"); }
@@ -853,6 +865,7 @@ public sealed partial class Probe : BaseUnityPlugin
             enabled.BoxedValue = oldEnabled;
             priority.BoxedValue = oldPriority;
             positionEnabled.BoxedValue = oldPositionEnabled;
+            gridSpacing.Value = oldGridSpacing;
             gridActive.SetValue(null, false);
             frozen.SetValue(null, null); offset.SetValue(null, Vector3.zero);
             Destroy(floor);
@@ -862,6 +875,9 @@ public sealed partial class Probe : BaseUnityPlugin
     private IEnumerator CheckCultivatorGrid()
     {
         Check(!BepInEx.Bootstrap.Chainloader.PluginInfos.ContainsKey("advize.PlantEasily"), "standalone grid without PlantEasily");
+        bool withGroundwork = Environment.GetCommandLineArgs().Contains("-homestead-expect-groundwork");
+        Check(BepInEx.Bootstrap.Chainloader.PluginInfos.ContainsKey("sighsorry.Groundwork") == withGroundwork,
+            "Groundwork loaded as requested: " + withGroundwork);
         PreparePlacementPlayer();
         Player player = Player.m_localPlayer;
         AccessTools.Field(typeof(Player), "m_noPlacementCost").SetValue(player, true);
@@ -877,7 +893,7 @@ public sealed partial class Probe : BaseUnityPlugin
             yield return null;
             Piece piece = tool == "Hammer"
                 ? ZNetScene.instance.GetPrefab("woodwall").GetComponent<Piece>()
-                : player.GetBuildTool().m_pieces.Where(p => p && p.GetComponent<Plant>()).Select(p => p.GetComponent<Piece>()).First();
+                : ZNetScene.instance.GetPrefab("sapling_turnip").GetComponent<Piece>();
             Check(player.SetSelectedPiece(piece), "select grid fixture: " + piece.name);
             CheckGridSnap(player, tool == "Hammer");
         }
@@ -897,8 +913,10 @@ public sealed partial class Probe : BaseUnityPlugin
         var active = grid.GetField("_active", Any);
         var config = mod.GetType("Homestead.PlacementControlConfig");
         var spacing = (BepInEx.Configuration.ConfigEntry<float>)config.GetField("_gridSnapSize", Any).GetValue(null);
+        var crops = (BepInEx.Configuration.ConfigEntry<float>)config.GetField("_cultivatorGridSize", Any).GetValue(null);
         var shortcut = (BepInEx.Configuration.ConfigEntry<BepInEx.Configuration.KeyboardShortcut>)config.GetField("_gridSnapToggleHotkey", Any).GetValue(null);
         spacing.Value = 0.5f;
+        crops.Value = 1f;
         shortcut.Value = new BepInEx.Configuration.KeyboardShortcut(KeyCode.G);
         active.SetValue(null, false);
         var input = new Harmony("sighsorry.Homestead.GridInputProbe");
@@ -909,17 +927,46 @@ public sealed partial class Probe : BaseUnityPlugin
             Call("ZoneGridSnap", "Update");
             Check((bool)active.GetValue(null), "grid shortcut toggles on: " + player.GetBuildTool().name);
             var ghost = (GameObject)AccessTools.Field(typeof(Player), "m_placementGhost").GetValue(player);
-            Vector3 position = new Vector3(1.24f, 50.123f, -1.24f);
+            Vector3 position = new Vector3(1.32f, 50.123f, -1.32f);
+            if (hammer)
+            {
+                Check((float)spacing.DefaultValue == 0.1f, "hammer grid defaults to 0.1m");
+                spacing.Value = 0.01f;
+                ghost.transform.position = position;
+                Call("ZoneGridSnap+PlayerUpdatePlacementGhostPatch", "Postfix", player);
+                Check(spacing.Value == 0.05f && ghost.transform.position == new Vector3(1.3f, position.y, -1.3f),
+                    "hammer grid minimum applies immediately on both axes");
+                spacing.Value = 0.74f;
+                Check(spacing.Value == 0.75f, "hammer grid uses 0.05m steps");
+                spacing.Value = 1.1f;
+                Check(spacing.Value == 1f, "grid retains its 1m maximum");
+                spacing.Value = 0.5f;
+            }
+            else
+            {
+                Check((float)crops.DefaultValue == 1f, "cultivator defaults to 1m");
+                crops.Value = 15f;
+                Check(crops.Value == 10f, "cultivator caps at 10m");
+                crops.Value = 3.6f;
+                Check(crops.Value == 3.5f && spacing.Value == 0.5f, "half-meter crop steps leave hammer grid independent");
+                Check((Vector3)Call("ZoneGridSnap", "SnapPosition", position) == new Vector3(1.5f, position.y, -1.5f),
+                    "blueprints retain hammer spacing");
+                crops.Value = 0.5f;
+                Check(crops.Value == 1f, "cultivator minimum is 1m");
+            }
             ghost.transform.position = position;
             Quaternion rotation = ghost.transform.rotation;
             Call("ZoneGridSnap+PlayerUpdatePlacementGhostPatch", "Postfix", player);
-            Check(Vector3.Distance(ghost.transform.position, new Vector3(1f, position.y, -1f)) < 0.0001f &&
-                  Quaternion.Angle(ghost.transform.rotation, rotation) < 0.0001f, "grid aligns crop/wall XZ without changing height or rotation");
+            float expected = hammer ? 1.5f : 1f;
+            Check(ghost.transform.position.x == expected && ghost.transform.position.z == -expected &&
+                  (!hammer || ghost.transform.position.y == position.y) && Quaternion.Angle(ghost.transform.rotation, rotation) < 0.0001f,
+                  "grid uses the equipped tool's spacing and preserves rotation");
             AccessTools.Method(typeof(Player), "UpdatePlacementGhost").Invoke(player, new object[] { false });
             Vector3 nativePosition = ghost.transform.position;
-            Check(Mathf.Abs(nativePosition.x * 2f - Mathf.Round(nativePosition.x * 2f)) < 0.001f &&
-                  Mathf.Abs(nativePosition.z * 2f - Mathf.Round(nativePosition.z * 2f)) < 0.001f, "native ghost update retains half-meter grid alignment");
-            if (!hammer) CheckGridBoundaries(player, ghost);
+            float step = hammer ? spacing.Value : crops.Value;
+            Check(Mathf.Abs(nativePosition.x / step - Mathf.Round(nativePosition.x / step)) < 0.001f &&
+                  Mathf.Abs(nativePosition.z / step - Mathf.Round(nativePosition.z / step)) < 0.001f, "native ghost update retains tool grid alignment");
+            if (!hammer) CheckGridBoundaries(player, ghost, crops);
             KeyHints hints = FindFirstObjectByType<KeyHints>();
             AccessTools.Field(typeof(KeyHints), "m_keyHintsEnabled").SetValue(hints, true);
             Call("ZoneBuildKeyHints", "UpdateHints", hints);
@@ -940,13 +987,75 @@ public sealed partial class Probe : BaseUnityPlugin
         finally { input.Unpatch(shortcutMethod, HarmonyPatchType.Prefix, input.Id); }
     }
 
-    private void CheckGridBoundaries(Player player, GameObject ghost)
+    private void CheckPlantingRay(Player player, GameObject ghost, BepInEx.Configuration.ConfigEntry<float> crops,
+        Vector3 center, Texture2D soil, int x, int y)
+    {
+        BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue("sighsorry.Groundwork", out var plugin);
+        FieldInfo gridMode = plugin?.Instance.GetType().Assembly.GetType("Groundwork.MassPlantingSystem").GetField("_gridPlantingMode", Any);
+        object oldMode = gridMode?.GetValue(null);
+        float oldSpacing = crops.Value;
+        Color neighbor = soil.GetPixel(x + 1, y);
+        Transform camera = GameCamera.instance.transform;
+        Vector3 position = camera.position;
+        Quaternion rotation = camera.rotation;
+        void Refresh() => AccessTools.Method(typeof(Player), "UpdatePlacementGhost").Invoke(player, new object[] { false });
+        try
+        {
+            // The same ray lands on a different soil cell under the 1m and 2m grids.
+            soil.SetPixel(x + 1, y, Color.green);
+            camera.SetPositionAndRotation(center + new Vector3(0.75f, 2f, 0f), Quaternion.Euler(90f, 0, 0));
+            Physics.SyncTransforms();
+            crops.Value = 2f;
+            if (gridMode != null)
+            {
+                gridMode.SetValue(null, true);
+                Refresh();
+                Check(ghost.transform.position.x == center.x + 1f && player.GetPlacementStatus() == Player.PlacementStatus.Valid,
+                    "native ghost uses Groundwork 1m grid without first rounding to 2m");
+                Check(!(bool)Call("ZoneGridSnap", "TryGetSpacing", player, 0f), "Homestead hides grid help during Groundwork snapping");
+                gridMode.SetValue(null, false);
+            }
+            Refresh();
+            Check(Vector3.Distance(ghost.transform.position, center) < 0.001f && player.GetPlacementStatus() == Player.PlacementStatus.Valid &&
+                (bool)Call("ZoneGridSnap", "TryGetSpacing", player, 0f), "native ghost uses Homestead 2m snap and help with Groundwork grid off");
+            soil.SetPixel(x, y, Color.black);
+            Check(!player.TryPlacePiece(ZNetScene.instance.GetPrefab("sapling_turnip").GetComponent<Piece>()) &&
+                player.GetPlacementStatus() == Player.PlacementStatus.NeedCultivated,
+                "click rejects a now-uncultivated snapped cell even though aimed soil is still cultivated");
+        }
+        finally
+        {
+            camera.SetPositionAndRotation(position, rotation);
+            soil.SetPixel(x, y, Color.green);
+            soil.SetPixel(x + 1, y, neighbor);
+            gridMode?.SetValue(null, oldMode);
+            crops.Value = oldSpacing;
+        }
+    }
+
+    private void CheckGridBoundaries(Player player, GameObject ghost, BepInEx.Configuration.ConfigEntry<float> crops)
     {
         var status = AccessTools.Field(typeof(Player), "m_placementStatus");
         object priorStatus = status.GetValue(player);
         Vector3 priorPosition = ghost.transform.position;
-        Vector3 inside = new Vector3(10000f, 100f, 10000f);
+        Vector3 eye = player.m_eye.position;
+        Vector3 inside = default;
+        Heightmap soil = null;
+        for (int x = -24; x <= 24 && !soil; x += 2)
+        for (int z = -24; z <= 24 && !soil; z += 2)
+        {
+            inside = new Vector3(Mathf.Round(eye.x / 2) * 2 + x, 0, Mathf.Round(eye.z / 2) * 2 + z);
+            ZoneSystem.instance.GetGroundData(ref inside, out _, out _, out _, out soil);
+            if (!soil || inside.y < 32f || Location.IsInsideNoBuildLocation(inside) || !PrivateArea.CheckAccess(inside, flash: false) ||
+                !Physics.Raycast(inside + new Vector3(0.75f, 2f, 0f), Vector3.down, out var hit, 3f) ||
+                hit.collider.GetComponent<Heightmap>() != soil)
+                soil = null;
+        }
+        Check(soil, "loaded dry terrain for grid fixture");
         Vector3 outside = inside + new Vector3(0.24f, 0f, 0.24f);
+        soil.WorldToVertexMask(inside, out int px, out int py);
+        Texture2D mask = soil.GetPaintMask();
+        Color originalPaint = mask.GetPixel(px, py);
         GameObject noBuild = new GameObject("GridProbeNoBuild");
         noBuild.transform.position = inside;
         Location location = noBuild.AddComponent<Location>();
@@ -961,10 +1070,29 @@ public sealed partial class Probe : BaseUnityPlugin
         }
         try
         {
+            player.m_eye.position = inside + Vector3.up * 2f;
+            outside.y += 1f;
+            mask.SetPixel(px, py, Color.green);
             Check(!Location.IsInsideNoBuildLocation(outside) && Location.IsInsideNoBuildLocation(inside), "grid fixture crosses native no-build boundary");
             SnapAndValidate("Valid");
+            Check(Vector3.Distance(ghost.transform.position, inside) < 0.001f, "cultivator samples ground height at snapped XZ");
             Check(status.GetValue(player).ToString() == "NoBuildZone", "snapped crop inside no-build area is rejected");
             location.m_noBuild = false;
+            if (ghost.GetComponent<Piece>().m_cultivatedGroundOnly)
+            {
+                mask.SetPixel(px, py, Color.black);
+                SnapAndValidate("Valid");
+                Check(player.GetPlacementStatus() == Player.PlacementStatus.NeedCultivated, "uncultivated target rejected");
+                mask.SetPixel(px, py, Color.green);
+            }
+            player.m_eye.position = inside + Vector3.up * (player.m_maxPlaceDistance + 1f);
+            SnapAndValidate("Valid");
+            Check(player.GetPlacementStatus() == Player.PlacementStatus.Invalid, "out-of-range target rejected");
+            player.m_eye.position = inside + Vector3.up * 2f;
+            SnapAndValidate("Valid");
+            Check(player.GetPlacementStatus() == Player.PlacementStatus.Valid, "nearby cultivated target remains usable");
+            if (Environment.GetCommandLineArgs().Contains("-homestead-grid-probe"))
+                CheckPlantingRay(player, ghost, crops, inside, mask, px, py);
             ward = Instantiate(ZNetScene.instance.GetPrefab("guard_stone"), inside, Quaternion.identity);
             ward.GetComponent<Piece>().SetCreator(player.GetPlayerID() + 1, default);
             ward.GetComponent<PrivateArea>().m_radius = 0.1f;
@@ -977,6 +1105,8 @@ public sealed partial class Probe : BaseUnityPlugin
         }
         finally
         {
+            player.m_eye.position = eye;
+            mask.SetPixel(px, py, originalPaint);
             location.m_noBuild = false;
             Destroy(noBuild);
             if (ward) ward.GetComponent<ZNetView>().Destroy();
@@ -1310,6 +1440,82 @@ public sealed partial class Probe : BaseUnityPlugin
         }
     }
 
+    // Substitute only the key reads in Homestead for this synchronous fixture.
+    private static KeyCode stepKey, stepModifier;
+    private static bool StepInput(KeyCode key) => key == stepKey || key == stepModifier;
+    private static System.Collections.Generic.IEnumerable<CodeInstruction> StepKeys(System.Collections.Generic.IEnumerable<CodeInstruction> instructions)
+    {
+        foreach (var instruction in instructions)
+        {
+            if (instruction.operand is MethodInfo method && method.DeclaringType?.FullName == "UnityEngine.Input" &&
+                (method.Name == "GetKeyDown" || method.Name == "GetKey"))
+                instruction.operand = AccessTools.Method(typeof(Probe), nameof(StepInput));
+            yield return instruction;
+        }
+    }
+
+    private void CheckPlacementSteps(Component hud, TMPro.TextMeshProUGUI label, Action refresh)
+    {
+        var patch = new Harmony("sighsorry.Homestead.StepInputProbe");
+        var settings = mod.GetType("Homestead.PlacementControlConfig");
+        BepInEx.Configuration.ConfigEntryBase Setting(string name) =>
+            (BepInEx.Configuration.ConfigEntryBase)settings.GetField(name, Any).GetValue(null);
+        var horizontal = Setting("_placementAdjustHorizontalStep");
+        var height = Setting("_placementAdjustHeightStep");
+        var large = Setting("_largeStep");
+        var modifier = Setting("_largeStepModifier");
+        var saved = new[] { horizontal, height, large, modifier }.ToDictionary(e => e, e => e.BoxedValue);
+        object[] offsets = { Vector3.zero, 0f };
+        bool Press(KeyCode key)
+        {
+            stepKey = key;
+            bool changed = (bool)Call("ZonePlacementInput", "ApplyOffset", offsets);
+            stepKey = KeyCode.None;
+            return changed;
+        }
+        void Tick() => hud.GetType().GetMethod("Update", Any).Invoke(hud, null);
+        try
+        {
+            foreach (var (type, method) in new[] { ("ZonePlacementInput", "ApplyOffset"),
+                         ("ZonePlacementOffset", "GetArrowKeyLocalNudge"), ("ConfigValueHelpers", "IsModifierKeyHeld") })
+                patch.Patch(AccessTools.Method(mod.GetType("Homestead." + type), method),
+                    transpiler: new HarmonyMethod(typeof(Probe), nameof(StepKeys)));
+
+            horizontal.BoxedValue = 0.25f;
+            height.BoxedValue = 0.75f;
+            Check(Press(KeyCode.RightArrow) && Press(KeyCode.PageUp) && (Vector3)offsets[0] == Vector3.right * 0.25f &&
+                (float)offsets[1] == 0.75f, "unmodified arrows and PgUp keep independent steps");
+            stepModifier = KeyCode.LeftAlt;
+            Check(!Press(KeyCode.None) && Press(KeyCode.PageUp) && Press(KeyCode.UpArrow) && (float)offsets[1] == 5.75f &&
+                (Vector3)offsets[0] == new Vector3(0.25f, 0f, 5f), "Alt adds exactly 5m on either axis without rescaling prior offsets");
+            hud.GetType().GetField("_nextContextRefresh", Any).SetValue(hud, Time.unscaledTime + 10f);
+            Tick();
+            Check(label.text.Contains("<color=#FFA500>Alt</color>: <color=yellow>5m</color>"), "held Alt highlights only the distance immediately");
+            CaptureUi(Hud.instance.m_buildHud.GetComponentInParent<Canvas>().rootCanvas, "large-step-held.png");
+            stepModifier = KeyCode.None;
+            Tick();
+            Check(label.text.Contains("<color=#FFA500>Alt</color>: 5m") && Press(KeyCode.PageDown) && (float)offsets[1] == 5f,
+                "release removes highlight and restores vertical step before the next context refresh");
+            modifier.BoxedValue = new BepInEx.Configuration.KeyboardShortcut(KeyCode.LeftControl);
+            large.BoxedValue = 2.25f;
+            stepModifier = KeyCode.LeftControl;
+            refresh();
+            Check(label.text.Contains("Ctrl</color>: <color=yellow>2.25m</color>") && Press(KeyCode.LeftArrow) &&
+                ((Vector3)offsets[0]).x == -2f, "rebound shortcut and absolute step update HUD and movement together");
+            modifier.BoxedValue = new BepInEx.Configuration.KeyboardShortcut(KeyCode.None);
+            refresh();
+            Check(!label.text.Contains("2.25m") && Press(KeyCode.PageDown) && (float)offsets[1] == 4.25f,
+                "unbound modifier hides large step and retains ordinary movement");
+        }
+        finally
+        {
+            stepKey = stepModifier = KeyCode.None;
+            patch.UnpatchSelf();
+            foreach (var entry in saved) entry.Key.BoxedValue = entry.Value;
+            refresh();
+        }
+    }
+
     private IEnumerator CheckBuildCameraTooltip()
     {
         Hud hud = Hud.instance;
@@ -1443,7 +1649,8 @@ public sealed partial class Probe : BaseUnityPlugin
                 LoadLanguage("English"); Refresh();
                 label.ForceMeshUpdate();
                 Check(!label.raycastTarget && !label.isTextTruncated && label.preferredHeight <= label.rectTransform.rect.height, "English unified HUD fits its dynamic height");
-                Check(label.GetParsedText().Contains("↑↓←→/PgUp/PgDn: Move") && label.GetParsedText().Contains("G: Grid off 0.5m") && label.text.IndexOf("Move") < label.text.IndexOf("Build camera"), "placement and grid precede camera block");
+                Check(label.GetParsedText().Contains("↑↓←→/PgUp/PgDn: Move | Alt: 5m") && label.GetParsedText().Contains("G: Grid off 0.5m") && label.text.IndexOf("Move") < label.text.IndexOf("Build camera"), "placement and grid precede camera block");
+                CheckPlacementSteps(State(), label, Refresh);
                 Vector2 positionBefore = label.rectTransform.anchoredPosition;
                 hudX.BoxedValue = (float)previousHudX + 40f; hudFont.BoxedValue = 22; Refresh();
                 Check(Mathf.Approximately(label.rectTransform.anchoredPosition.x, positionBefore.x + 40f) && label.fontSize == 22f, "existing HUD position and font settings apply live");
@@ -1461,7 +1668,7 @@ public sealed partial class Probe : BaseUnityPlugin
                 Check(label.gameObject.activeSelf && !label.text.Contains("Build camera") && label.text.Contains("Move"), "disabled camera leaves available placement help visible");
                 gridActive.SetValue(null, true); gridSize.BoxedValue = 0.75f;
                 gridShortcut.BoxedValue = new BepInEx.Configuration.KeyboardShortcut(KeyCode.H, KeyCode.LeftShift); Refresh();
-                Check(label.GetParsedText().Contains("Shift+H: Grid on 0.75m"), "placement tooltip follows grid state, spacing and rebound shortcut");
+                Check(label.GetParsedText().Contains("Shift+H: Grid on 0.75m"), "placement tooltip follows hammer grid state, spacing and rebound shortcut");
                 positionAdjust.BoxedValue = Enum.Parse(positionAdjust.SettingType, "Off"); Refresh();
                 Check(!label.text.Contains("PgUp") && label.GetParsedText().Contains("Grid on"), "disabled offset hides only position help");
                 gridShortcut.BoxedValue = new BepInEx.Configuration.KeyboardShortcut(KeyCode.None); Refresh();
@@ -1487,7 +1694,7 @@ public sealed partial class Probe : BaseUnityPlugin
                 Check(player.GetInventory().AddItem(cultivator) && player.EquipItem(cultivator), "equip cultivator for tooltip");
                 Check(player.SetSelectedPiece(player.GetBuildTool().m_pieces.First(p => p && p.GetComponent<Plant>()).GetComponent<Piece>()), "select plant for tooltip");
                 Refresh();
-                Check(!label.text.Contains("PgUp") && label.GetParsedText().Contains("G: Grid off 0.5m"), "cultivator shows grid without hammer-only movement help");
+                Check(!label.text.Contains("PgUp") && label.GetParsedText().Contains("G: Grid off 1m"), "cultivator shows its own grid without hammer-only movement help");
                 CheckBuildCameraToolBlacklist(player, hammerItem, cultivator, Refresh, Label);
                 Check(player.EquipItem(hammerItem), "restore hammer after tooltip fixture");
                 Check(player.SetSelectedPiece(ZNetScene.instance.GetPrefab("woodwall").GetComponent<Piece>()), "restore wall after tooltip fixture");
@@ -1547,7 +1754,7 @@ public sealed partial class Probe : BaseUnityPlugin
                 label.ForceMeshUpdate();
                 Check(label.GetParsedText().Contains("B: 건축 카메라 — 활성 | N: 주시 고정"), "Korean camera and look-at lock share a line");
                 Check(!label.isTextTruncated && label.preferredHeight <= label.rectTransform.rect.height && label.preferredWidth <= label.rectTransform.rect.width, "full Korean HUD fits dynamic bounds");
-                Check(label.GetParsedText().Contains("↑↓←→/PgUp/PgDn: 위치 이동") && label.GetParsedText().Contains("F3: 격자 끔 0.5m") && label.text.Contains("회전 복사") && label.text.EndsWith("조명 켬 | 범위 120% | 밝기 150%"), "grouped Korean help and final circlet row");
+                Check(label.GetParsedText().Contains("↑↓←→/PgUp/PgDn: 위치 이동 | Alt: 5m") && label.GetParsedText().Contains("F3: 격자 끔 0.5m") && label.text.Contains("회전 복사") && label.text.EndsWith("조명 켬 | 범위 120% | 밝기 150%"), "grouped Korean help and final circlet row");
                 Check(label.text.Contains("<sprite=\"HomesteadInputIcons\""), "rotation help uses the native mouse wheel sprite");
                 CaptureUi(hud.m_buildHud.GetComponentInParent<Canvas>().rootCanvas, "unified-hud-full-ko.png");
                 hudFont.BoxedValue = 26; Refresh(); label.ForceMeshUpdate();
@@ -1959,10 +2166,10 @@ public sealed partial class Probe : BaseUnityPlugin
     private void CheckStoreAndIcon()
     {
         FindObjectsByType<BuildUi>(FindObjectsInactive.Include, FindObjectsSortMode.None).First().Close();
-        object blueprint = Call("ZoneBlueprintFileFormat", "ReadFile", Path.Combine(Paths.GameRootPath, "probe.blueprint"));
+        object blueprint = Call("ZoneBlueprintFileFormat", "ReadFile", Path.Combine(ProbePaths.Log, "probe.blueprint"));
         Sprite sprite = (Sprite)Call("ZoneBlueprintVisuals", "RenderAndCacheIcon", "probe", blueprint);
         Check(sprite && sprite.texture.width == 256, "native icon rendered");
-        File.WriteAllBytes(Path.Combine(Paths.GameRootPath, "probe-icon.png"), sprite.texture.EncodeToPNG());
+        File.WriteAllBytes(Path.Combine(ProbePaths.Capture, "probe-icon.png"), sprite.texture.EncodeToPNG());
         CheckIconPixels(sprite.texture, "sample icon");
         CheckBlueprintPlacementModesAreExclusive(blueprint);
         Check((bool)Call("ZoneBlueprintStoreUi", "Open"), "store panel created");
@@ -1973,15 +2180,15 @@ public sealed partial class Probe : BaseUnityPlugin
 
     private void CheckIconFixtures()
     {
-        string fixtures = Path.Combine(Paths.GameRootPath, "icon-fixtures");
+        string fixtures = Path.Combine(ProbePaths.Log, "icon-fixtures");
         string[] paths = Directory.Exists(fixtures) ? Directory.GetFiles(fixtures, "*.blueprint") : new string[0];
-        foreach (string path in new[] { Path.Combine(Paths.GameRootPath, "probe.blueprint") }.Concat(paths))
+        foreach (string path in new[] { Path.Combine(ProbePaths.Log, "probe.blueprint") }.Concat(paths))
         {
             string name = Path.GetFileNameWithoutExtension(path);
             object blueprint = Call("ZoneBlueprintFileFormat", "ReadFile", path);
             Sprite sprite = (Sprite)Call("ZoneBlueprintVisuals", "RenderAndCacheIcon", name, blueprint);
             Check(sprite && sprite.texture.width == 256, "icon rendered: " + name);
-            File.WriteAllBytes(Path.Combine(Paths.GameRootPath, name + "-rendered.png"), sprite.texture.EncodeToPNG());
+            File.WriteAllBytes(Path.Combine(ProbePaths.Capture, name + "-rendered.png"), sprite.texture.EncodeToPNG());
             CheckIconPixels(sprite.texture, name);
         }
     }
@@ -2009,7 +2216,7 @@ public sealed partial class Probe : BaseUnityPlugin
         const string name = "icon_recovery_probe";
         string iconPath = (string)Call("ZoneBlueprintCommands", "GetBlueprintIconPath", name);
         string blueprintPath = Path.ChangeExtension(iconPath, ".blueprint");
-        File.Copy(Path.Combine(Paths.GameRootPath, "probe.blueprint"), blueprintPath, true);
+        File.Copy(Path.Combine(ProbePaths.Log, "probe.blueprint"), blueprintPath, true);
         Texture2D blank = new Texture2D(2, 2, TextureFormat.RGBA32, false);
         blank.SetPixels(Enumerable.Repeat(new Color(0.8f, 0.4f, 0.1f, 0f), 4).ToArray());
         blank.Apply();
@@ -2295,7 +2502,7 @@ public sealed partial class Probe : BaseUnityPlugin
             RenderTexture.active = target;
             texture.ReadPixels(new Rect(0, 0, width, height), 0, 0);
             texture.Apply();
-            File.WriteAllBytes(Path.Combine(Paths.GameRootPath, name), texture.EncodeToPNG());
+            File.WriteAllBytes(Path.Combine(ProbePaths.Capture, name), texture.EncodeToPNG());
         }
         finally
         {

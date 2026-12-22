@@ -9,7 +9,11 @@ namespace Homestead;
 
 internal static class GeneralConfig
 {
-    internal enum TabAccess { Everyone, AdminsOnly }
+    internal enum TabAccess
+    {
+        [ConfigChoice("Everyone")] Everyone,
+        [ConfigChoice("Admins Only")] AdminsOnly
+    }
     private static ConfigEntry<TabAccess> _tabAccess = null!;
     internal static bool CanUseTab => Player.m_localPlayer != null && HomesteadPlugin.ServerSettingsReady &&
         (_tabAccess.Value == TabAccess.Everyone || HomesteadPlugin.HasServerAdminStatus);
@@ -27,7 +31,8 @@ internal static class GeneralConfig
                 new ConfigurationManagerAttributes { Order = 1000 }));
         _ = HomesteadPlugin.ConfigSync.AddLockingConfigEntry(_serverConfigLocked);
         _tabAccess = plugin.config("01 - General", "Homestead Tab Access", TabAccess.Everyone,
-            "Who can see and select Homestead hammer tools. Existing chests and confirmation remain available. This is a UI restriction, not a server anti-cheat barrier.");
+            "Who can see and select Homestead hammer tools. Existing chests and confirmation remain available. This is a UI restriction, not a server anti-cheat barrier.",
+            order: 990);
     }
 }
 
@@ -49,7 +54,7 @@ internal static class AreaRepairConfig
             new ConfigDescription(
                 "Base radius in meters for Homestead area repair, including when Path of Valheiman is installed. This part does not require cozy comfort. Set both area repair radius values to 0 to disable area repair.",
                 new AcceptableValueRange<float>(0f, 10f),
-                new ConfigurationManagerAttributes { Order = 990 }));
+                new ConfigurationManagerAttributes { DisplaySection = "06 - Area Tools", Order = 890 }));
         _comfortRadiusScale = plugin.config(
             "01 - General",
             "Area Repair Comfort Radius Scale",
@@ -57,13 +62,17 @@ internal static class AreaRepairConfig
             new ConfigDescription(
                 "Extra area repair radius scale in meters multiplied by the cube root of your current comfort level while you are cozy. Set both area repair radius values to 0 to disable area repair.",
                 new AcceptableValueRange<float>(0f, 10f),
-                new ConfigurationManagerAttributes { Order = 980 }));
+                new ConfigurationManagerAttributes { DisplaySection = "06 - Area Tools", Order = 880 }));
     }
 }
 
 internal static class ClientConfig
 {
-    internal enum HammerMenuPlacement { DedicatedTab, CategoryFilter }
+    internal enum HammerMenuPlacement
+    {
+        [ConfigChoice("Dedicated Tab")] DedicatedTab,
+        [ConfigChoice("Category Filter")] CategoryFilter
+    }
     private static ConfigEntry<HammerMenuPlacement> _hammerMenuPlacement = null!;
     internal static bool UseHammerCategory => _hammerMenuPlacement.Value == HammerMenuPlacement.CategoryFilter;
     private static ConfigEntry<HomesteadPlugin.Toggle> _hudControlsHelp = null!;
@@ -80,30 +89,35 @@ internal static class ClientConfig
         _hammerMenuPlacement = plugin.config(
             "02 - Client", "Hammer Menu Placement", HammerMenuPlacement.DedicatedTab,
             "Show Homestead tools and blueprints in a dedicated hammer tab or in Categories > Homestead. Choose CategoryFilter for SeneaL UI's building menu.",
+            order: 1000,
             synchronizedSetting: false);
         _hudControlsHelp = plugin.config(
             "02 - Client",
             "HUD Controls Help",
             HomesteadPlugin.Toggle.On,
             "Show Build Camera conditions and available placement/grid shortcuts in the unified status HUD, independently of key hints. This single toggle controls the help lines; numeric status and area repair information remain visible. Client-only; changes apply immediately.",
+            order: 990,
             synchronizedSetting: false);
         _statusHudX = plugin.config(
             "02 - Client",
             "Status HUD X Offset",
             30f,
-            new ConfigDescription("Client-only X offset in pixels from the top-left corner for the unified status HUD.", new AcceptableValueRange<float>(0f, 3000f)),
+            new ConfigDescription("Client-only X offset in pixels from the top-left corner for the unified status HUD.", new AcceptableValueRange<float>(0f, 3000f),
+                new ConfigurationManagerAttributes { Order = 970 }),
             synchronizedSetting: false);
         _statusHudY = plugin.config(
             "02 - Client",
             "Status HUD Y Offset",
             150f,
-            new ConfigDescription("Client-only Y offset in pixels from the top-left corner for the unified status HUD.", new AcceptableValueRange<float>(0f, 3000f)),
+            new ConfigDescription("Client-only Y offset in pixels from the top-left corner for the unified status HUD.", new AcceptableValueRange<float>(0f, 3000f),
+                new ConfigurationManagerAttributes { Order = 960 }),
             synchronizedSetting: false);
         _statusHudFontSize = plugin.config(
             "02 - Client",
             "Status HUD Font Size",
             18,
-            new ConfigDescription("Client-only font size for the unified status HUD. HUD width and height are calculated from this value.", new AcceptableValueRange<int>(10, 64)),
+            new ConfigDescription("Client-only font size for the unified status HUD. HUD width and height are calculated from this value.", new AcceptableValueRange<int>(10, 64),
+                new ConfigurationManagerAttributes { Order = 980 }),
             synchronizedSetting: false);
     }
 }
@@ -302,7 +316,8 @@ internal static class BlueprintConfig
             "06 - Area Tools",
             "Area Save Max Side Length",
             64f,
-            new ConfigDescription("Server-synced maximum side length in meters for the hammer Area Save blueprint rectangle.", new AcceptableValueRange<float>(2f, 256f)));
+            new ConfigDescription("Server-synced maximum side length in meters for the hammer Area Save blueprint rectangle.", new AcceptableValueRange<float>(2f, 256f),
+                new ConfigurationManagerAttributes { Order = 990 }));
         _planPreviewMeshMerge = plugin.config(
             "07 - Blueprint",
             "Plan Preview Mesh Merge",
@@ -377,7 +392,7 @@ internal static class BlueprintConfig
             new ConfigDescription(
                 "How many days a blueprint store listing stays visible from the time it is listed before the server can automatically hide it. Set to 0 to disable automatic delisting.",
                 new AcceptableValueRange<int>(0, 365),
-                new ConfigurationManagerAttributes { Order = 1000 }));
+                new ConfigurationManagerAttributes { Order = 990 }));
         _storeAutoDelistMaxPurchases = plugin.config(
             "08 - Blueprint Store",
             "Blueprint Store Auto Delist Max Purchases",
@@ -385,7 +400,7 @@ internal static class BlueprintConfig
             new ConfigDescription(
                 "Only listings with this many purchases or fewer are automatically hidden after Blueprint Store Listing Days. Default 0 means only listings with no purchases are auto-delisted.",
                 new AcceptableValueRange<int>(0, 100000),
-                new ConfigurationManagerAttributes { Order = 990 }));
+                new ConfigurationManagerAttributes { Order = 980 }));
         _storeMaxListingsPerSteamId = plugin.config(
             "08 - Blueprint Store",
             "Blueprint Store Max Listings Per SteamID",
@@ -393,7 +408,7 @@ internal static class BlueprintConfig
             new ConfigDescription(
                 "Server-synced maximum active blueprint store listings allowed for one SteamID/platform identity.",
                 new AcceptableValueRange<int>(1, 200),
-                new ConfigurationManagerAttributes { Order = 980 }));
+                new ConfigurationManagerAttributes { Order = 1000 }));
         _chestTimeoutMinutes = plugin.config(
             "07 - Blueprint",
             "Blueprint Chest Timeout Minutes",
@@ -401,7 +416,7 @@ internal static class BlueprintConfig
             new ConfigDescription(
                 "Minutes since last interaction before empty Homestead blueprint/build/store chests are removed. Set to 0 to disable automatic chest cleanup. A chest is kept while it has visible items, absorbed materials, price items, purchase deposits, or payout contents.",
                 new AcceptableValueRange<int>(0, 60),
-                new ConfigurationManagerAttributes { Order = 970 }));
+                new ConfigurationManagerAttributes { Order = 960 }));
         _chestMapIconSize = plugin.config(
             "07 - Blueprint",
             "Blueprint Chest Map Icon Size",
@@ -418,7 +433,7 @@ internal static class BlueprintConfig
             new ConfigDescription(
                 "Maximum active Homestead blueprint/build/store chests per Steam/platform identity. Set to 0 to disable this limit. If a platform identity cannot be resolved, Homestead falls back to the Valheim playerID.",
                 new AcceptableValueRange<int>(0, 50),
-                new ConfigurationManagerAttributes { Order = 960 }));
+                new ConfigurationManagerAttributes { Order = 970 }));
         _storeLargePanelX = plugin.config(
             "08 - Blueprint Store",
             "Blueprint Store Large Panel X Offset",
@@ -504,59 +519,69 @@ internal static class BlueprintConfig
             "06 - Area Tools",
             "Area Save Default Width",
             8f,
-            new ConfigDescription("Client-only default Area Save rectangle width. This is clamped by the server max side length.", new AcceptableValueRange<float>(2f, 256f)),
+            new ConfigDescription("Client-only default Area Save rectangle width. This is clamped by the server max side length.", new AcceptableValueRange<float>(2f, 256f),
+                new ConfigurationManagerAttributes { Order = 980 }),
             synchronizedSetting: false);
         _areaSaveDefaultDepth = plugin.config(
             "06 - Area Tools",
             "Area Save Default Depth",
             8f,
-            new ConfigDescription("Client-only default Area Save rectangle depth. Set a different value from width to start as a rectangle.", new AcceptableValueRange<float>(2f, 256f)),
+            new ConfigDescription("Client-only default Area Save rectangle depth. Set a different value from width to start as a rectangle.", new AcceptableValueRange<float>(2f, 256f),
+                new ConfigurationManagerAttributes { Order = 970 }),
             synchronizedSetting: false);
         _areaSaveCreatorMode = plugin.config(
             "06 - Area Tools",
             "Area Save Creator Mode",
             BlueprintAreaSaveCreatorMode.AllCreators,
-            "Controls which WearNTear objects Area Save can select and save. AllCreators allows every creator. OwnedOnly allows your own pieces and, with Clan on client and server, pieces by current members of your primary clan (Leader/Officer/Member, including offline creators; Guest links excluded). OwnedAndCreatorless also allows creator=0. Clan membership is checked again when saving; if unavailable, only the extra clan allowance is disabled. Does not affect Area Dismantle or change piece creators.");
+            "Controls which WearNTear objects Area Save can select and save. AllCreators allows every creator. OwnedOnly allows your own pieces and, with Clan on client and server, pieces by current members of your primary clan (Leader/Officer/Member, including offline creators; Guest links excluded). OwnedAndCreatorless also allows creator=0. Clan membership is checked again when saving; if unavailable, only the extra clan allowance is disabled. Does not affect Area Dismantle or change piece creators.",
+            order: 1000);
         _areaDismantleMaxSide = plugin.config(
             "06 - Area Tools",
             "Area Dismantle Max Side Length",
             8f,
-            new ConfigDescription("Server-synced maximum side length in meters for the hammer Area Dismantle rectangle.", new AcceptableValueRange<float>(1f, 128f)));
+            new ConfigDescription("Server-synced maximum side length in meters for the hammer Area Dismantle rectangle.", new AcceptableValueRange<float>(1f, 128f),
+                new ConfigurationManagerAttributes { Order = 950 }));
         _areaDismantleDefaultWidth = plugin.config(
             "06 - Area Tools",
             "Area Dismantle Default Width",
             4f,
-            new ConfigDescription("Client-only default Area Dismantle rectangle width. This is clamped by the server max side length.", new AcceptableValueRange<float>(1f, 128f)),
+            new ConfigDescription("Client-only default Area Dismantle rectangle width. This is clamped by the server max side length.", new AcceptableValueRange<float>(1f, 128f),
+                new ConfigurationManagerAttributes { Order = 940 }),
             synchronizedSetting: false);
         _areaDismantleDefaultDepth = plugin.config(
             "06 - Area Tools",
             "Area Dismantle Default Depth",
             4f,
-            new ConfigDescription("Client-only default Area Dismantle rectangle depth. Set a different value from width to start as a rectangle.", new AcceptableValueRange<float>(1f, 128f)),
+            new ConfigDescription("Client-only default Area Dismantle rectangle depth. Set a different value from width to start as a rectangle.", new AcceptableValueRange<float>(1f, 128f),
+                new ConfigurationManagerAttributes { Order = 930 }),
             synchronizedSetting: false);
         _areaDismantlePrefabBlacklist = plugin.config(
             "06 - Area Tools",
             "Area Dismantle Prefab Blacklist",
             "piece_stuward",
-            "Comma-separated additional prefab names that Area Dismantle will never dismantle. Homestead blueprint/store chests are always protected internally.");
+            "Comma-separated additional prefab names that Area Dismantle will never dismantle. Homestead blueprint/store chests are always protected internally.",
+            order: 960);
         PruneBuiltInAreaDismantleBlacklistEntries();
         _areaToolUniformScaleModifierKey = plugin.config(
             "06 - Area Tools",
             "Area Tool Uniform Scale Modifier Key",
             new KeyboardShortcut(KeyCode.LeftAlt),
             "Client-only modifier key held while using the mouse wheel to resize both the width and depth of Area Save and Area Dismantle rectangles. Set to None to disable uniform wheel resizing.",
+            order: 920,
             synchronizedSetting: false);
         _areaToolDepthModifierKey = plugin.config(
             "06 - Area Tools",
             "Area Tool Depth Modifier Key",
             new KeyboardShortcut(KeyCode.Mouse3),
             "Client-only modifier key held while using the mouse wheel to resize only the depth of Area Save and Area Dismantle rectangles. Set to None to disable depth-only wheel resizing.",
+            order: 900,
             synchronizedSetting: false);
         _areaToolWidthModifierKey = plugin.config(
             "06 - Area Tools",
             "Area Tool Width Modifier Key",
             new KeyboardShortcut(KeyCode.Mouse4),
             "Client-only modifier key held while using the mouse wheel to resize only the width of Area Save and Area Dismantle rectangles. Set to None to disable width-only wheel resizing.",
+            order: 910,
             synchronizedSetting: false);
     }
 
@@ -574,10 +599,10 @@ internal static class BlueprintConfig
 
         if (player == Player.m_localPlayer)
         {
-            return ZNet.instance.LocalPlayerIsAdminOrHost();
+            return HomesteadPlugin.HasServerAdminStatus;
         }
 
-        if (ZDOMan.instance == null)
+        if (!ZNet.instance.IsServer() || ZDOMan.instance == null)
         {
             return false;
         }
@@ -765,7 +790,7 @@ internal static class BuildCameraConfig
             new ConfigDescription(
                 "Multiplies build camera panning speed.",
                 new AcceptableValueRange<float>(0.1f, 20f),
-                new ConfigurationManagerAttributes { Order = 920 }));
+                new ConfigurationManagerAttributes { Order = 965 }));
         _toggleHotkey = plugin.config(
             "05 - Build Camera",
             "Toggle Build Camera Hotkey",
@@ -789,38 +814,58 @@ internal static class BuildCameraConfig
             "02 - Client",
             "Dvergr Circlet Light Forward Offset",
             0.65f,
-            new ConfigDescription("Client-only Dvergr circlet light offset along the build camera forward axis.", new AcceptableValueRange<float>(-5f, 5f)),
+            new ConfigDescription("Client-only Dvergr circlet light offset along the build camera forward axis.", new AcceptableValueRange<float>(-5f, 5f),
+                new ConfigurationManagerAttributes { DisplaySection = "05 - Build Camera", Order = 890 }),
             synchronizedSetting: false);
         _helmetLightOffsetUp = plugin.config(
             "02 - Client",
             "Dvergr Circlet Light Up Offset",
             -0.08f,
-            new ConfigDescription("Client-only Dvergr circlet light offset along the build camera up axis.", new AcceptableValueRange<float>(-5f, 5f)),
+            new ConfigDescription("Client-only Dvergr circlet light offset along the build camera up axis.", new AcceptableValueRange<float>(-5f, 5f),
+                new ConfigurationManagerAttributes { DisplaySection = "05 - Build Camera", Order = 880 }),
             synchronizedSetting: false);
     }
 }
 
 internal static class PlacementControlConfig
 {
-    internal enum PositionControlPriority { InfinityHammer, Homestead }
+    internal enum PositionControlPriority
+    {
+        [ConfigChoice("Infinity Hammer")] InfinityHammer,
+        [ConfigChoice("Homestead")] Homestead
+    }
     private static ConfigEntry<KeyboardShortcut> _gridSnapToggleHotkey = null!;
     private static ConfigEntry<float> _gridSnapSize = null!;
+    private static ConfigEntry<float> _cultivatorGridSize = null!;
     private static ConfigEntry<HomesteadPlugin.Toggle> _placementAdjustEnabled = null!;
     private static ConfigEntry<PositionControlPriority> _positionControlPriority = null!;
     private static ConfigEntry<float> _placementAdjustHeightStep = null!;
     private static ConfigEntry<float> _placementAdjustHorizontalStep = null!;
+    private static ConfigEntry<float> _largeStep = null!;
+    private static ConfigEntry<KeyboardShortcut> _largeStepModifier = null!;
     private static ConfigEntry<float> _placementRotationStep = null!;
     private static ConfigEntry<KeyboardShortcut> _xRotationModifier = null!;
     private static ConfigEntry<KeyboardShortcut> _zRotationModifier = null!;
     private static ConfigEntry<KeyboardShortcut> _copyRotationHotkey = null!;
     private static ConfigEntry<KeyboardShortcut> _resetRotationHotkey = null!;
 
+    // Normalize on assignment so the slider, saved value and placement all use the same spacing.
+    private sealed class GridSizeRange(float min, float max, float stepsPerMeter) : AcceptableValueRange<float>(min, max)
+    {
+        public override object Clamp(object value) => Mathf.Round((float)base.Clamp(value) * stepsPerMeter) / stepsPerMeter;
+        public override bool IsValid(object value) => value is float size && size == (float)Clamp(size);
+    }
+
     public static KeyboardShortcut GridSnapToggleHotkey => _gridSnapToggleHotkey.Value;
-    public static float GridSnapSize => Mathf.Round(Mathf.Clamp(_gridSnapSize.Value, 0.05f, 1f) * 20f) / 20f;
+    public static float HammerGridSize => _gridSnapSize.Value;
+    public static float CultivatorGridSize => _cultivatorGridSize.Value;
     public static bool PlacementAdjustEnabled => _placementAdjustEnabled.Value.IsOn();
     public static bool PreferHomesteadPosition => _positionControlPriority.Value == PositionControlPriority.Homestead;
     public static float HeightStep => Mathf.Clamp(_placementAdjustHeightStep.Value, 0.01f, 10f);
     public static float HorizontalStep => Mathf.Clamp(_placementAdjustHorizontalStep.Value, 0.01f, 10f);
+    public static float LargeStep => _largeStep.Value;
+    public static KeyboardShortcut LargeStepModifier => _largeStepModifier.Value;
+    public static bool LargeStepHeld => ConfigValueHelpers.IsShortcutHeld(LargeStepModifier, allowUnbound: false);
     public static float RotationStep => RoundHalfDegree(Mathf.Clamp(_placementRotationStep.Value, 0.5f, 90f));
     public static KeyboardShortcut XRotationModifier => _xRotationModifier.Value;
     public static KeyboardShortcut ZRotationModifier => _zRotationModifier.Value;
@@ -835,11 +880,20 @@ internal static class PlacementControlConfig
             new KeyboardShortcut(KeyCode.F3),
             new ConfigDescription("Client-only hotkey that toggles grid snapping on or off while placing build pieces or Homestead blueprints. For ordinary hammer pieces, snapping pauses while Infinity Hammer owns position control and has a position offset or frozen position.", null, new ConfigurationManagerAttributes { Order = 1000 }),
             synchronizedSetting: false);
+        // Keep the original key so existing hammer spacing survives the split.
         _gridSnapSize = plugin.config(
             "04 - Placement Controls",
             "Grid Size",
-            0.5f,
-            new ConfigDescription("Client-only grid spacing in meters. Values are clamped and rounded to 0.05m steps between 0.05 and 1.0.", new AcceptableValueRange<float>(0.05f, 1f), new ConfigurationManagerAttributes { Order = 990 }),
+            0.1f,
+            new ConfigDescription("Hammer, blueprint and other non-cultivator grid spacing in meters (0.05 m steps).",
+                new GridSizeRange(0.05f, 1f, 20f), new ConfigurationManagerAttributes { Order = 990 }),
+            synchronizedSetting: false);
+        _cultivatorGridSize = plugin.config(
+            "04 - Placement Controls",
+            "Cultivator Grid Size",
+            1f,
+            new ConfigDescription("Cultivator grid spacing in meters (0.5 m steps). Groundwork takes priority while its planting grid is active.",
+                new GridSizeRange(1f, 10f, 2f), new ConfigurationManagerAttributes { Order = 985 }),
             synchronizedSetting: false);
         _placementAdjustEnabled = plugin.config(
             "04 - Placement Controls",
@@ -864,6 +918,16 @@ internal static class PlacementControlConfig
             "Position Horizontal Step",
             0.5f,
             new ConfigDescription("Client-only horizontal offset step in meters for arrow keys while adjusting placement.", new AcceptableValueRange<float>(0.01f, 10f), new ConfigurationManagerAttributes { Order = 970 }),
+            synchronizedSetting: false);
+        _largeStep = plugin.config(
+            "04 - Placement Controls", "Position Large Step", 5f,
+            new ConfigDescription("Distance in meters per arrow key or PgUp/PgDn press while holding the large step modifier. Independent of the normal horizontal and vertical steps.",
+                new AcceptableValueRange<float>(0.01f, 10f), new ConfigurationManagerAttributes { Order = 958 }),
+            synchronizedSetting: false);
+        _largeStepModifier = plugin.config(
+            "04 - Placement Controls", "Position Large Step Modifier", new KeyboardShortcut(KeyCode.LeftAlt),
+            new ConfigDescription("Hold this key to use the large step for horizontal and vertical placement. Set to None to disable the shortcut.",
+                null, new ConfigurationManagerAttributes { Order = 956 }),
             synchronizedSetting: false);
         _placementRotationStep = plugin.config(
             "04 - Placement Controls",
@@ -968,7 +1032,7 @@ internal static class DvergrCircletConfig
             new ConfigDescription(
                 "Client-only brightness/range multiplier step used by Dvergr circlet hotkeys. 0.25 means 25% per key press.",
                 new AcceptableValueRange<float>(0.05f, 1f),
-                new ConfigurationManagerAttributes { Order = 950 }),
+                new ConfigurationManagerAttributes { Order = 930 }),
             synchronizedSetting: false);
         _adjustmentModifierKey = plugin.config(
             "03 - Dvergr Circlet",
@@ -986,7 +1050,7 @@ internal static class DvergrCircletConfig
             new ConfigDescription(
                 "Client-only hotkey that toggles the equipped Dvergr circlet light on or off.",
                 null,
-                new ConfigurationManagerAttributes { Order = 930 }),
+                new ConfigurationManagerAttributes { Order = 950 }),
             synchronizedSetting: false);
     }
 }
@@ -1130,6 +1194,52 @@ internal sealed class ConfigurationManagerAttributes
 {
     [UsedImplicitly] public int? Order = null;
     [UsedImplicitly] public bool? Browsable = null;
-    [UsedImplicitly] public string? Category = null;
     [UsedImplicitly] public Action<ConfigEntryBase>? CustomDrawer = null;
+
+    internal string DisplaySection = "";
+    private string _name = "";
+    private string _description = "";
+    private string _sectionId = "";
+    private string _optionId = "";
+    private bool _synced;
+
+    // Config Manager reads these properties when it builds the settings list.
+    [UsedImplicitly] public string Category => HomesteadLocalization.ConfigText("hs_cfg_section_" + _sectionId, DisplaySection);
+    [UsedImplicitly] public int CategoryOrder { get; private set; }
+    [UsedImplicitly] public string DispName => HomesteadLocalization.ConfigText("hs_cfg_name_" + _optionId, _name);
+    [UsedImplicitly] public string Description => HomesteadLocalization.ConfigText("hs_cfg_desc_" + _optionId, _description)
+        + " " + HomesteadLocalization.ConfigText(_synced ? "hs_cfg_synced" : "hs_cfg_client", Scope);
+
+    private string Scope => _synced ? "[Synced with Server]" : "[Client Only]";
+
+    internal static ConfigDescription Describe(string section, string key, ConfigDescription source, bool synced)
+    {
+        object[] tags = source.Tags;
+        var display = tags.OfType<ConfigurationManagerAttributes>().FirstOrDefault();
+        if (display == null)
+        {
+            display = new ConfigurationManagerAttributes();
+            tags = tags.Append(display).ToArray();
+        }
+
+        // Option translations follow the persisted definition even when the menu groups it elsewhere.
+        string sectionId = HomesteadLocalization.ConfigId(section);
+        display._optionId = sectionId + "_" + HomesteadLocalization.ConfigId(key);
+        if (display.DisplaySection.Length == 0) display.DisplaySection = section;
+        display._sectionId = display.DisplaySection == section ? sectionId : HomesteadLocalization.ConfigId(display.DisplaySection);
+        display._name = key;
+        display._description = source.Description;
+        display._synced = synced;
+        if (int.TryParse(display.DisplaySection.Split(' ')[0], out int number)) display.CategoryOrder = -number;
+
+        // Keep BepInEx's serialized description and ServerSync's definition language independent.
+        return new ConfigDescription(source.Description + " " + display.Scope, source.AcceptableValues, tags);
+    }
+}
+
+[AttributeUsage(AttributeTargets.Field)]
+internal sealed class ConfigChoiceAttribute(string label) : System.ComponentModel.DescriptionAttribute(label)
+{
+    private readonly string _key = "hs_cfg_choice_" + HomesteadLocalization.ConfigId(label);
+    public override string Description => HomesteadLocalization.ConfigText(_key, base.Description);
 }

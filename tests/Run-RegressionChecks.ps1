@@ -27,6 +27,11 @@ Assert-True (-not ($manifest.dependencies | Where-Object { $_ -match 'Jotunn' })
 Assert-True ($manifest.dependencies -contains 'denikson-BepInExPack_Valheim-5.4.2360') 'Package BepInEx dependency does not match the supported loader.'
 Write-Output 'PASS: final DLL/package dependencies without Jotunn'
 
+Assert-True (-not ($assembly.GetReferencedAssemblies() | Where-Object Name -in @('ServerManager','ServerSync'))) 'Admin checks must work without an external admin plugin.'
+$null = $assembly.GetType('ServerSync.ConfigSync+SendConfigsAfterLoginV2', $true)
+$null = $assembly.GetType('ValheimAdminAccess.SyncedAdminAccess', $true)
+Write-Output 'PASS: integrated admin access and ServerSync r2 with no external admin dependency'
+
 # The old implementation truncated the GUID for long names and returned the
 # same ID for multiple listings created in the same second.
 $createId = $repository.GetMethod('CreateListingId', $staticFlags)

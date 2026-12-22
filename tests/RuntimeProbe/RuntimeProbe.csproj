@@ -6,6 +6,7 @@
     <BepInExCore>C:/Program Files (x86)/Steam/steamapps/common/Valheim/BepInEx/core</BepInExCore>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../ProbePaths.cs" Link="ProbePaths.cs" />
     <Reference Include="UnityEngine"><HintPath>$(GameManaged)/UnityEngine.dll</HintPath></Reference>
     <Reference Include="Unity.InputSystem"><HintPath>$(GameManaged)/Unity.InputSystem.dll</HintPath></Reference>
     <Reference Include="assembly_valheim"><HintPath>$(GameManaged)/assembly_valheim.dll</HintPath></Reference>

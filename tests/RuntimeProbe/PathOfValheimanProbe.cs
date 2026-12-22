@@ -22,7 +22,7 @@ public sealed partial class Probe
     {
         // Load the supplied original outside plugins: no PoV Awake, networking,
         // tree updater or unrelated gameplay patches run in this focused fixture.
-        string path = File.ReadAllText(Path.Combine(Paths.GameRootPath, "pov-path.txt")).Trim();
+        string path = File.ReadAllText(Path.Combine(ProbePaths.Log, "pov-path.txt")).Trim();
         Assembly pov = Assembly.LoadFrom(path);
         using (var sha = System.Security.Cryptography.SHA256.Create())
             File.AppendAllText(report, "PoV SHA256 " + BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(path))).Replace("-", "") + "\n");

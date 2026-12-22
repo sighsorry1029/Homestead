@@ -18,6 +18,8 @@ internal sealed class ZoneAreaToolStatusHud : MonoBehaviour
     private string _placementLine = "";
     private string _dvergrLine = "";
     private string _buildCameraLine = "";
+    private string _offsetHelp = "";
+    private bool _largeStepHeld;
     private string _placementHelp = "";
     private string _cameraHelp = "";
     private string _repairLine = "";
@@ -30,6 +32,7 @@ internal sealed class ZoneAreaToolStatusHud : MonoBehaviour
     private string? _renderedPlacementLine;
     private string? _renderedDvergrLine;
     private string? _renderedBuildCameraLine;
+    private string? _renderedOffsetHelp;
     private string? _renderedPlacementHelp;
     private string? _renderedCameraHelp;
     private string? _renderedRepairLine;
@@ -250,7 +253,7 @@ internal sealed class ZoneAreaToolStatusHud : MonoBehaviour
         }
 
         // Disabling the help config takes effect without waiting for a refresh.
-        if (!ClientConfig.HudControlsHelpEnabled && (_placementHelp.Length > 0 || _cameraHelp.Length > 0))
+        if (!ClientConfig.HudControlsHelpEnabled && (_offsetHelp.Length > 0 || _placementHelp.Length > 0 || _cameraHelp.Length > 0))
         {
             _placementHelp = _cameraHelp = "";
             _nextContextRefresh = 0f;
@@ -264,12 +267,18 @@ internal sealed class ZoneAreaToolStatusHud : MonoBehaviour
             _cameraHelp = "";
             changed = true;
         }
-        if (Time.unscaledTime < _nextContextRefresh) return changed;
+        if (Time.unscaledTime < _nextContextRefresh)
+        {
+            // Reflect a quick press or release without repeating camera and repair queries.
+            if (_offsetHelp.Length > 0) changed |= UpdateOffsetHelp(refresh: false);
+            return changed;
+        }
         _nextContextRefresh = Time.unscaledTime + 0.35f;
 
         string repair = ZoneAreaRepair.GetStatusText(player);
         string camera = "";
         string placement = "";
+        bool showOffset = false;
         if (ClientConfig.HudControlsHelpEnabled)
         {
             if (ZoneBuildCamera.IsEnabled() && cameraToolEquipped)
@@ -291,27 +300,55 @@ internal sealed class ZoneAreaToolStatusHud : MonoBehaviour
             {
                 if (ZonePlacementAdjust.CanAdjustPosition(player) && ZonePlacementInput.IsHammerPlacement(player) &&
                     !selected.GetComponent<TerrainOp>())
-                    placement = HomesteadLocalization.Text("hs_placement_tooltip_offset");
+                    showOffset = true;
                 else if (InfinityHammerCompat.OwnsOrdinaryPosition(player))
                     placement = HomesteadLocalization.Text("hs_placement_infinity_hammer");
                 string rotation = ZonePlacementAdjust.GetRotationHelp(player);
                 if (rotation.Length > 0) placement = placement.Length > 0 ? placement + "\n" + rotation : rotation;
                 if (PlacementControlConfig.GridSnapToggleHotkey.MainKey != KeyCode.None &&
-                    !ZoneBlueprintSaveTool.IsActive && !ZoneAreaDismantleTool.IsActive)
+                    !ZoneBlueprintSaveTool.IsActive && !ZoneAreaDismantleTool.IsActive &&
+                    ZoneGridSnap.TryGetSpacing(player, out float gridSize))
                 {
                     string grid = HomesteadLocalization.Format(
                         ZoneGridSnap.IsActive && InfinityHammerCompat.SuspendsGrid(player) ? "hs_placement_tooltip_grid_infinity_hammer" :
                         ZoneGridSnap.IsActive ? "hs_placement_tooltip_grid_on" : "hs_placement_tooltip_grid_off",
-                        ConfigValueHelpers.FormatShortcut(PlacementControlConfig.GridSnapToggleHotkey), PlacementControlConfig.GridSnapSize);
+                        ConfigValueHelpers.FormatShortcut(PlacementControlConfig.GridSnapToggleHotkey), gridSize);
                     placement = placement.Length > 0 ? placement + "\n" + grid : grid;
                 }
             }
+        }
+        if (showOffset) changed |= UpdateOffsetHelp(refresh: true);
+        else if (_offsetHelp.Length > 0)
+        {
+            _offsetHelp = "";
+            changed = true;
         }
         changed |= _placementHelp != placement || _cameraHelp != camera || _repairLine != repair;
         _placementHelp = placement;
         _cameraHelp = camera;
         _repairLine = repair;
         return changed;
+    }
+
+    private bool UpdateOffsetHelp(bool refresh)
+    {
+        bool held = PlacementControlConfig.LargeStepHeld;
+        if (!refresh && held == _largeStepHeld) return false;
+        _largeStepHeld = held;
+
+        string line = HomesteadLocalization.Text("hs_placement_tooltip_offset");
+        var modifier = PlacementControlConfig.LargeStepModifier;
+        if (modifier.MainKey != KeyCode.None)
+        {
+            string distance = PlacementControlConfig.LargeStep.ToString("0.###", CultureInfo.InvariantCulture) + "m";
+            if (held) distance = "<color=yellow>" + distance + "</color>";
+            line += " | " + HomesteadLocalization.Format("hs_placement_tooltip_large_step",
+                ConfigValueHelpers.FormatShortcut(modifier), distance);
+        }
+
+        if (line == _offsetHelp) return false;
+        _offsetHelp = line;
+        return true;
     }
 
     private void SetAreaLine(string line, bool keepVisible)
@@ -427,18 +464,19 @@ internal sealed class ZoneAreaToolStatusHud : MonoBehaviour
             _renderedPlacementLine != _placementLine ||
             _renderedDvergrLine != _dvergrLine ||
             _renderedBuildCameraLine != _buildCameraLine ||
-            _renderedPlacementHelp != _placementHelp || _renderedCameraHelp != _cameraHelp ||
+            _renderedOffsetHelp != _offsetHelp || _renderedPlacementHelp != _placementHelp || _renderedCameraHelp != _cameraHelp ||
             _renderedRepairLine != _repairLine || _renderedBuildInfo != _showBuildInfo)
         {
             _renderedAreaLine = _areaLine;
             _renderedPlacementLine = _placementLine;
             _renderedDvergrLine = _dvergrLine;
             _renderedBuildCameraLine = _buildCameraLine;
+            _renderedOffsetHelp = _offsetHelp;
             _renderedPlacementHelp = _placementHelp;
             _renderedCameraHelp = _cameraHelp;
             _renderedRepairLine = _repairLine;
             _renderedBuildInfo = _showBuildInfo;
-            string placement = _showBuildInfo ? JoinLines(_areaLine, _placementLine, Dim(_placementHelp)) : "";
+            string placement = _showBuildInfo ? JoinLines(_areaLine, _placementLine, Dim(_offsetHelp), Dim(_placementHelp)) : "";
             string camera = _showBuildInfo ? JoinLines(Dim(_cameraHelp), _buildCameraLine, DimFormula(_repairLine)) : "";
             _renderedText = string.Join("\n\n", new[] { placement, camera, _dvergrLine }.Where(line => line.Length > 0));
         }

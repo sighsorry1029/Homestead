@@ -40,22 +40,24 @@ internal static class ZonePlacementInput
             return false;
         }
 
-        bool changed = false;
-        if (Input.GetKeyDown(KeyCode.PageUp) || Input.GetKeyDown(KeyCode.PageDown))
-        {
-            float direction = Input.GetKeyDown(KeyCode.PageUp) ? 1f : -1f;
-            heightOffset = RoundOffset(heightOffset + direction * PlacementControlConfig.HeightStep);
-            changed = true;
-        }
-
+        int vertical = Input.GetKeyDown(KeyCode.PageUp) ? 1 : Input.GetKeyDown(KeyCode.PageDown) ? -1 : 0;
         Vector3 nudge = ZonePlacementOffset.GetArrowKeyLocalNudge();
-        if (nudge.sqrMagnitude > InputEpsilon)
+        bool horizontal = nudge.sqrMagnitude > InputEpsilon;
+        if (vertical == 0 && !horizontal) return false;
+
+        bool large = PlacementControlConfig.LargeStepHeld;
+        if (vertical != 0)
         {
-            horizontalOffset += nudge * PlacementControlConfig.HorizontalStep;
-            changed = true;
+            float step = large ? PlacementControlConfig.LargeStep : PlacementControlConfig.HeightStep;
+            heightOffset = RoundOffset(heightOffset + vertical * step);
         }
 
-        return changed;
+        if (horizontal)
+        {
+            horizontalOffset += nudge * (large ? PlacementControlConfig.LargeStep : PlacementControlConfig.HorizontalStep);
+        }
+
+        return true;
     }
 
     public static float RoundOffset(float value)

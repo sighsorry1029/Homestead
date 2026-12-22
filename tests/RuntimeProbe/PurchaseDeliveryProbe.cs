@@ -80,7 +80,7 @@ public sealed partial class Probe
         string path = (string)Call("ZoneBlueprintCommands", "GetBlueprintPath", name);
         string collision = (string)Call("ZoneBlueprintCommands", "GetBlueprintPath", name + "_2");
         string catalogPath = Path.Combine(Path.GetDirectoryName(draft), "catalog.yml");
-        Check(Guid.TryParseExact(receipt, "N", out _) && path.StartsWith(BepInEx.Paths.GameRootPath, StringComparison.OrdinalIgnoreCase)
+        Check(Guid.TryParseExact(receipt, "N", out _) && ProbePaths.InSave(path)
             && !File.Exists(path) && !Directory.Exists(path), "successful purchase includes a unique receipt for the isolated buyer");
         Func<IList> onDisk = () => (IList)HandoffGet(Call("ZoneBlueprintStoreDraftRepository", "ReadCatalogFile", catalogPath), "PendingDeliveries");
         Check(onDisk().Cast<object>().Any(r => (string)HandoffGet(r, "Id") == receipt && (bool)HandoffGet(r, "Paid")),

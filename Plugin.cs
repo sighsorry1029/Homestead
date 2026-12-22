@@ -17,6 +17,7 @@ namespace Homestead;
 [BepInDependency("Azumatt.AzuCraftyBoxes", BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(CraftFromCompat.PluginGuid, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(PlantEasilyCompat.PluginGuid, BepInDependency.DependencyFlags.SoftDependency)]
+[BepInDependency(GroundworkCompat.PluginGuid, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(InfinityHammerCompat.PluginGuid, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(PathOfValheimanCompat.PluginGuid, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency("Azumatt.FirstPersonMode", BepInDependency.DependencyFlags.SoftDependency)]
@@ -24,7 +25,7 @@ namespace Homestead;
 public partial class HomesteadPlugin : BaseUnityPlugin
 {
     internal const string ModName = "Homestead";
-    internal const string ModVersion = "1.3.13";
+    internal const string ModVersion = "1.4.0";
     internal const string Author = "sighsorry";
     internal const string ModGUID = $"{Author}.{ModName}";
     internal const string DataStorageFolder = "Homestead";
@@ -65,7 +66,7 @@ public partial class HomesteadPlugin : BaseUnityPlugin
     internal static string ConnectionError = "";
     internal static bool ServerSettingsReady => ZNet.instance != null &&
         (ZNet.instance.IsServer() || (ConfigSync.InitialSyncDone && !ConfigSync.IsSourceOfTruth && ZNet.GetConnectionStatus() == ZNet.ConnectionStatus.Connected));
-    internal static bool HasServerAdminStatus => ServerSettingsReady && ConfigSync.IsAdmin;
+    internal static bool HasServerAdminStatus => ValheimAdminAccess.SyncedAdminAccess.IsLocalAdminOrHost(ConfigSync);
     internal static HomesteadPlugin Instance { get; private set; } = null!;
 
     private readonly Harmony _harmony = new(ModGUID);
@@ -76,8 +77,8 @@ public partial class HomesteadPlugin : BaseUnityPlugin
 
     public enum Toggle
     {
-        On = 1,
-        Off = 0
+        [ConfigChoice("On")] On = 1,
+        [ConfigChoice("Off")] Off = 0
     }
 
     public void Awake()
@@ -323,10 +324,7 @@ public partial class HomesteadPlugin : BaseUnityPlugin
         ConfigDescription description,
         bool synchronizedSetting = true)
     {
-        ConfigDescription extendedDescription = new(
-            description.Description + (synchronizedSetting ? " [Synced with Server]" : " [Client Only]"),
-            description.AcceptableValues,
-            description.Tags);
+        ConfigDescription extendedDescription = ConfigurationManagerAttributes.Describe(group, name, description, synchronizedSetting);
 
         ConfigEntry<T> configEntry = Config.Bind(group, name, value, extendedDescription);
         SyncedConfigEntry<T> syncedConfigEntry = ConfigSync.AddConfigEntry(configEntry);
@@ -339,9 +337,11 @@ public partial class HomesteadPlugin : BaseUnityPlugin
         string name,
         T value,
         string description,
+        int order,
         bool synchronizedSetting = true)
     {
-        return config(group, name, value, new ConfigDescription(description), synchronizedSetting);
+        return config(group, name, value,
+            new ConfigDescription(description, null, new ConfigurationManagerAttributes { Order = order }), synchronizedSetting);
     }
 
     [HarmonyPatch(typeof(FejdStartup), "Awake")]
@@ -372,28 +372,28 @@ public static class ToggleExtensions
 
 public enum BlueprintAzuCraftyBoxesPullMode
 {
-    Off,
-    ConfirmOnly,
-    OpenAndConfirm
+    [ConfigChoice("Off")] Off,
+    [ConfigChoice("Confirm Only")] ConfirmOnly,
+    [ConfigChoice("Open and Confirm")] OpenAndConfirm
 }
 
 public enum BlueprintTerrainSupportMode
 {
-    Off,
-    On,
-    AdminDebug
+    [ConfigChoice("Off")] Off,
+    [ConfigChoice("On")] On,
+    [ConfigChoice("Admin Debug")] AdminDebug
 }
 
 public enum BlueprintAreaSaveCreatorMode
 {
-    AllCreators,
-    OwnedAndCreatorless,
-    OwnedOnly
+    [ConfigChoice("All Creators")] AllCreators,
+    [ConfigChoice("Owned and Creatorless")] OwnedAndCreatorless,
+    [ConfigChoice("Owned Only")] OwnedOnly
 }
 
 public enum BlueprintStoreNotificationMode
 {
-    Off,
-    BadgeOnly,
-    AutoOpenPanel
+    [ConfigChoice("Off")] Off,
+    [ConfigChoice("Badge Only")] BadgeOnly,
+    [ConfigChoice("Auto Open Panel")] AutoOpenPanel
 }

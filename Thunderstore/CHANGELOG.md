@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0
+
+- Set grid spacing separately for building and planting. New configs use 0.1 m for the hammer and blueprints, and 1 m for the cultivator. Your existing `Grid Size` setting still controls the hammer. The HUD and key hints show the spacing for the equipped tool.
+- Cultivator previews follow the ground at the snapped position. Homestead checks planting conditions and reach there, and pauses its own snap while Groundwork controls the planting grid.
+- Hold `Alt` with the arrow keys or `PgUp` / `PgDn` to move 5 m per press. Change the distance and modifier under **04 - Placement Controls**. The HUD highlights the distance while you hold the key.
+- Config Manager now shows English and Korean section names, settings, descriptions and choices in the same order. Find HUD settings under **02 - Interface**, camera light offsets under **05 - Build Camera** and area repair under **06 - Area Tools**. Existing `.cfg` sections and keys stay in place.
+- Translation packs can override individual entries. Personal translations in `BepInEx/config/Homestead.<language>.yml` take priority. Missing translations fall back to English.
+- Updated the bundled ServerSync for Valheim 1.0.32. Remote clients now need a live server connection and synced admin status to use an admin-only Homestead tab.
+
 ## 1.3.13
 
 - Updated Path of Valheiman support to use the player's active skill stats. Servers can now waive the build camera and area repair unlocks independently under `99 - Mod Compatibility`. Both requirements default to On. Homestead still sets both ranges.

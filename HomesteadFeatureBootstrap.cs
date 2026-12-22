@@ -26,6 +26,7 @@ internal static class HomesteadFeatureBootstrap
         ZoneBlueprintStore.Initialize(logger);
         ZoneAreaRepair.Initialize(logger);
         ZoneBuildCamera.Initialize(logger);
+        GroundworkCompat.Initialize(logger);
         ZoneGridSnap.Initialize(logger);
         ZonePlacementAdjust.Initialize(logger);
         ZoneDvergrCirclet.Initialize(logger);
@@ -92,6 +93,7 @@ internal static class HomesteadFeatureBootstrap
         ZoneBlueprintPurchaseHandoff.Reset();
         ZoneBuildCameraFirstPersonCompat.Shutdown();
         PlantEasilyCompat.Shutdown();
+        GroundworkCompat.Shutdown();
         InfinityHammerCompat.Shutdown();
         PathOfValheimanCompat.Shutdown();
         ZoneBlueprintChestMapPins.Shutdown();

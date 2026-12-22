@@ -160,7 +160,9 @@
         <Compile Include="InventorySlotsCompat.cs"/>
         <Compile Include="ZoneHammerRefreshScheduler.cs"/>
         <Compile Include="Plugin.cs"/>
+        <Compile Include="AdminAccess\SyncedAdminAccess.cs"/>
         <Compile Include="PlantEasilyCompat.cs"/>
+        <Compile Include="GroundworkCompat.cs"/>
         <Compile Include="InfinityHammerCompat.cs"/>
         <Compile Include="PathOfValheimanCompat.cs"/>
         <Compile Include="Properties\HomesteadAssemblyInfo.cs"/>

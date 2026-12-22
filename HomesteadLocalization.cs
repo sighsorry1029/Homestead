@@ -14,6 +14,7 @@ namespace Homestead;
 internal static class HomesteadLocalization
 {
     private static bool _loaded;
+    private static string _currentLanguage = "English";
     private static ManualLogSource? _logger;
     private static readonly Dictionary<string, Dictionary<string, string>> LoadedTranslations = new(StringComparer.OrdinalIgnoreCase);
 
@@ -30,6 +31,17 @@ internal static class HomesteadLocalization
         AddEmbeddedYaml("Korean");
         AddExternalYamlFiles();
         if (Localization.m_instance != null) Apply(Localization.m_instance, Localization.m_instance.GetSelectedLanguage());
+    }
+
+    internal static string ConfigId(string value) =>
+        new string(value.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+
+    // Read literal text so prefab tokens such as $piece_forge survive in tooltips.
+    internal static string ConfigText(string key, string fallback)
+    {
+        if (TryGetLoadedText(_currentLanguage, key, out string text) && !string.IsNullOrWhiteSpace(text))
+            return text;
+        return TryGetLoadedText("English", key, out text) && !string.IsNullOrWhiteSpace(text) ? text : fallback;
     }
 
     public static string Token(string key)
@@ -86,30 +98,45 @@ internal static class HomesteadLocalization
 
     private static void AddExternalYamlFiles()
     {
-        string pluginPath = Paths.PluginPath;
-        if (string.IsNullOrWhiteSpace(pluginPath) || !Directory.Exists(pluginPath))
+        // Load each translation layer once. A partial personal file only replaces its own keys.
+        string config = Paths.ConfigPath;
+        string? bundled = Path.GetDirectoryName(typeof(HomesteadPlugin).Assembly.Location);
+        var files = new List<(string path, string language, int priority)>();
+        var pending = new Stack<DirectoryInfo>();
+        pending.Push(new DirectoryInfo(Paths.BepInExRootPath));
+        while (pending.Count > 0)
         {
-            return;
+            DirectoryInfo directory = pending.Pop();
+            try
+            {
+                string dir = directory.FullName;
+                bool inConfig = dir.Equals(config, StringComparison.OrdinalIgnoreCase) ||
+                                dir.StartsWith(config + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                int priority = inConfig ? 2 : dir.Equals(bundled, StringComparison.OrdinalIgnoreCase) ? 0 : 1;
+                foreach (FileSystemInfo entry in directory.EnumerateFileSystemInfos())
+                {
+                    if (entry is DirectoryInfo child)
+                    {
+                        // Profiles may link plugins/config or their immediate packages. Avoid deeper link cycles.
+                        if ((child.Attributes & FileAttributes.ReparsePoint) == 0 ||
+                            child.FullName.Equals(config, StringComparison.OrdinalIgnoreCase) ||
+                            child.FullName.Equals(Paths.PluginPath, StringComparison.OrdinalIgnoreCase) ||
+                            dir.Equals(config, StringComparison.OrdinalIgnoreCase) ||
+                            dir.Equals(Paths.PluginPath, StringComparison.OrdinalIgnoreCase))
+                            pending.Push(child);
+                    }
+                    else if (TryGetExternalLanguage(entry.Name, out string language))
+                        files.Add((entry.FullName, language, priority));
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger?.LogWarning($"Could not scan '{directory.FullName}' for translations: {ex.Message}");
+            }
         }
 
-        HashSet<string> loadedLanguages = new(StringComparer.OrdinalIgnoreCase);
-        IEnumerable<string> files = Directory.EnumerateFiles(pluginPath, HomesteadPlugin.ModName + ".*.yml", SearchOption.AllDirectories)
-            .Concat(Directory.EnumerateFiles(pluginPath, HomesteadPlugin.ModName + ".*.yaml", SearchOption.AllDirectories))
-            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase);
-
-        foreach (string file in files)
+        foreach (var (file, language, _) in files.OrderBy(item => item.priority).ThenBy(item => item.path, StringComparer.Ordinal))
         {
-            if (!TryGetExternalLanguage(file, out string language))
-            {
-                continue;
-            }
-
-            if (!loadedLanguages.Add(language))
-            {
-                _logger?.LogWarning($"Duplicate external Homestead localization for language '{language}' skipped: {file}");
-                continue;
-            }
-
             try
             {
                 AddYamlTranslations(language, File.ReadAllText(file, Encoding.UTF8), file);
@@ -125,13 +152,15 @@ internal static class HomesteadLocalization
     private static bool TryGetExternalLanguage(string file, out string language)
     {
         language = "";
-        string fileName = Path.GetFileNameWithoutExtension(file);
         string prefix = HomesteadPlugin.ModName + ".";
-        if (!fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        if (!file.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+            !(file.EndsWith(".yml", StringComparison.OrdinalIgnoreCase) || file.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase)))
         {
             return false;
         }
 
+        string fileName = Path.GetFileNameWithoutExtension(file);
+        if (fileName.Length <= prefix.Length) return false;
         language = fileName.Substring(prefix.Length).Trim();
         return !string.IsNullOrWhiteSpace(language);
     }
@@ -143,7 +172,8 @@ internal static class HomesteadLocalization
         foreach (KeyValuePair<string, string> pair in translations)
         {
             string key = pair.Key.TrimStart('$');
-            if (string.IsNullOrWhiteSpace(key) || pair.Value == null)
+            if (string.IsNullOrWhiteSpace(key) || pair.Value == null ||
+                (key.StartsWith("hs_cfg_", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(pair.Value)))
             {
                 continue;
             }
@@ -188,6 +218,7 @@ internal static class HomesteadLocalization
 
     private static void Apply(Localization localization, string language)
     {
+        _currentLanguage = language;
         Dictionary<string, string> words = Words(localization);
         if (LoadedTranslations.TryGetValue("English", out var english))
             foreach (var pair in english) words[pair.Key] = pair.Value;

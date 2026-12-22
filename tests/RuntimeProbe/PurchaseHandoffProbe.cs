@@ -41,8 +41,7 @@ public sealed partial class Probe
         }
 
         string store = (string)mod.GetType("Homestead.ZoneBlueprintStoreDraftRepository", true).GetProperty("StoreDirectory", Any).GetValue(null);
-        string root = Path.GetFullPath(BepInEx.Paths.GameRootPath).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        Check(Path.GetFullPath(store).StartsWith(root, StringComparison.OrdinalIgnoreCase), "purchase catalog fixture storage stays in isolated game root");
+        Check(ProbePaths.InSave(store), "purchase catalog fixture storage stays in the isolated save");
         object originalCatalog = Call("ZoneBlueprintStoreDraftRepository", "LoadCatalogSnapshot");
         object catalog = Call("ZoneBlueprintStoreDraftRepository", "CloneCatalog", originalCatalog);
         string blueprintPath = null;

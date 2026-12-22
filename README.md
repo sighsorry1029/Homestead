@@ -47,6 +47,8 @@ Install Homestead and BepInExPack with your mod manager. In multiplayer, every p
 
 | Action | Default controls |
 | --- | --- |
+| Move a preview | Use the arrow keys or `PgUp` / `PgDn`. Hold `Alt` to move 5 m per press. |
+| Toggle grid snap | Press `F3`. Set hammer and cultivator spacing separately under **04 - Placement Controls**. |
 | Tilt an ordinary piece | Scroll with `Mouse4` for X or `Mouse5` for Z. |
 | Copy rotation | Aim at a piece and press `[`. Press `]` to reset. |
 | Build camera | `B` toggles the camera. `N` locks the view on a point. Entry requires a nearby crafting station and 1 comfort by default. |
@@ -63,7 +65,8 @@ Install Homestead and BepInExPack with your mod manager. In multiplayer, every p
 
 ## Compatibility
 
-- **SeneaL UI** users can set **02 - Client → Hammer Menu Placement** to **CategoryFilter** and open **Categories → Homestead** in the build menu. **DedicatedTab** is the default.
+- **SeneaL UI** users can choose **02 - Interface → Hammer Menu Placement → Category Filter** in Config Manager. Open **Categories → Homestead** in the build menu. The dedicated tab remains the default.
+- **Groundwork** takes priority while its planting grid is active. Homestead resumes snapping when you leave that mode if grid snap is on.
 - **CraftFrom / AzuCraftyBoxes** can pull missing materials from accessible nearby containers on confirmation. CraftFrom takes priority.
 - **Clan** allows restricted Area Save modes to include full members of your primary clan. Guests are excluded.
 - **Infinity Hammer** users choose which mod moves ordinary pieces with **Position Control Priority**. **ComfyGizmo** takes over rotation when installed.

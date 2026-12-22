@@ -108,13 +108,14 @@ internal static class ZoneBuildKeyHints
             "PgUp/PgDn",
             104f);
 
+        bool showGrid = ZoneGridSnap.TryGetSpacing(player, out float gridSize);
         SetHint(
             _gridHint,
-            PlacementControlConfig.GridSnapToggleHotkey.MainKey != KeyCode.None && !areaToolActive && !snapPointToolActive,
+            showGrid && PlacementControlConfig.GridSnapToggleHotkey.MainKey != KeyCode.None && !areaToolActive && !snapPointToolActive,
             ZoneGridSnap.IsActive && InfinityHammerCompat.SuspendsGrid(player)
                 ? HomesteadLocalization.Text("hs_keyhint_grid_infinity_hammer")
                 : ZoneGridSnap.IsActive
-                ? HomesteadLocalization.Format("hs_keyhint_grid_on", PlacementControlConfig.GridSnapSize)
+                ? HomesteadLocalization.Format("hs_keyhint_grid_on", gridSize)
                 : HomesteadLocalization.Text("hs_keyhint_grid_off"),
             FormatShortcut(PlacementControlConfig.GridSnapToggleHotkey),
             "",
