@@ -28,12 +28,27 @@ internal static class ZoneBlueprintStorePriceInputUi
     private enum Mode
     {
         Offer,
+        Publish,
         EditPrice
     }
 
     public static void ResetForWorldSession()
     {
         Close();
+    }
+
+    private static string _publishId = "";
+    private static float _retryAt;
+
+    internal static void OpenPublish(string name)
+    {
+        _listing = new ZoneBlueprintStoreListingSummaryDto { Name = name };
+        _mode = Mode.Publish;
+        _publishId = Guid.NewGuid().ToString("N");
+        EnsurePanel();
+        ClearRows(false);
+        Show(HomesteadLocalization.Text("hs_store_sell"), name,
+            HomesteadLocalization.Text("hs_store_register"), HomesteadLocalization.Text("hs_store_sell_help"));
     }
 
     public static void OpenOffer(ZoneBlueprintStoreListingSummaryDto listing)
@@ -74,6 +89,8 @@ internal static class ZoneBlueprintStorePriceInputUi
             return;
         }
 
+        if (_mode == Mode.Publish && _submitButton && !_submitButton.interactable && Time.unscaledTime >= _retryAt)
+            _submitButton.interactable = true;
         UpdateBackButtonLabel();
         if (BlueprintConfig.IsStoreBackHotkeyDown())
         {
@@ -136,6 +153,7 @@ internal static class ZoneBlueprintStorePriceInputUi
 
         if (_submitButton != null && _submitButton)
         {
+            _submitButton.interactable = true;
             Text? text = _submitButton.GetComponentInChildren<Text>();
             if (text != null)
             {
@@ -155,6 +173,36 @@ internal static class ZoneBlueprintStorePriceInputUi
             return;
         }
 
+        if (_mode == Mode.Publish)
+        {
+            if (!_submitButton || !_submitButton.interactable || !GeneralConfig.CanUseTab) return;
+            try
+            {
+                string data = ZoneBlueprintCommands.SerializeBlueprintForStore(_listing.Name);
+                if (!ZoneBlueprintNetworkPayload.TryCreateBlueprintPayload(data, enforceUploadLimit: true, out byte[] bytes, out string reason))
+                {
+                    SetStatus(reason);
+                    return;
+                }
+
+                _submitButton.interactable = false;
+                _retryAt = Time.unscaledTime + 12f;
+                SetStatus(HomesteadLocalization.Text("hs_store_loading"));
+                ZoneBlueprintStoreRpcTransport.DispatchRequest(ZoneBlueprintStoreRpcType.Publish, new ZoneBlueprintStorePublishRequest
+                {
+                    RequestId = _publishId, Name = _listing.Name, PriceItems = priceItems,
+                    BlueprintEncoding = ZoneBlueprintNetworkPayload.GzipEncoding, BlueprintPayload = bytes,
+                    IconPngBase64 = ZoneBlueprintVisuals.GetIconPngBase64(_listing.Name)
+                }, Player.m_localPlayer);
+            }
+            catch (Exception ex)
+            {
+                _submitButton.interactable = true;
+                SetStatus(ex.Message);
+            }
+            return;
+        }
+
         if (_mode == Mode.EditPrice)
         {
             ZoneBlueprintStore.RequestEditListingPrice(_listing.ListingId, priceItems);
@@ -165,6 +213,14 @@ internal static class ZoneBlueprintStorePriceInputUi
         }
 
         Close();
+    }
+
+    internal static void Published(ZoneBlueprintStoreStatusResponse result)
+    {
+        if (_mode != Mode.Publish || _listing == null || result.RequestId != _publishId) return;
+        _submitButton!.interactable = true;
+        if (result.Success) BackToStore();
+        else SetStatus(result.Message);
     }
 
     private static void BackToStore()

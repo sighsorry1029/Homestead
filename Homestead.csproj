@@ -88,12 +88,16 @@
         <Reference Include="System"/>
         <Reference Include="System.Core"/>
         <Reference Include="System.Data"/>
+        <Reference Include="System.Runtime.Serialization"/>
         <Reference Include="System.Xml"/>
         <Reference Include="UnityEngine">
             <HintPath>$(CorlibPath)\UnityEngine.dll</HintPath>
         </Reference>
         <Reference Include="UnityEngine.AssetBundleModule">
             <HintPath>$(CorlibPath)\UnityEngine.AssetBundleModule.dll</HintPath>
+        </Reference>
+        <Reference Include="UnityEngine.AudioModule">
+            <HintPath>$(CorlibPath)\UnityEngine.AudioModule.dll</HintPath>
         </Reference>
         <Reference Include="UnityEngine.CoreModule">
             <HintPath>$(CorlibPath)\UnityEngine.CoreModule.dll</HintPath>
@@ -139,7 +143,6 @@
         <Compile Include="AzuCraftyBoxesCompat.cs"/>
         <Compile Include="CraftFromCompat.cs"/>
         <Compile Include="ZoneBlueprintPurchaseDelivery.cs" />
-        <Compile Include="ZoneBlueprintPurchaseHandoff.cs"/>
         <Compile Include="AzuExtendedPlayerInventoryCompat.cs"/>
         <Compile Include="BlueprintTerrainContactSampler.cs"/>
         <Compile Include="BlueprintBuildCostPolicy.cs"/>
@@ -183,7 +186,6 @@
         <Compile Include="ZoneBuildCameraDvergerLight.cs"/>
         <Compile Include="ZoneBuildCameraPatches.cs"/>
         <Compile Include="ZoneBuildCameraWardCompat.cs"/>
-        <Compile Include="ZoneContentsWithinCompat.cs"/>
         <Compile Include="ZoneInventorySlotsContainerPreviewCompat.cs"/>
         <Compile Include="ZoneBlueprintCommands.cs"/>
         <Compile Include="ZoneBlueprintConfirmation.cs"/>
@@ -206,6 +208,11 @@
         <Compile Include="ZoneBlueprintChestCommands.cs"/>
         <Compile Include="ZoneBlueprintChestInventoryScroll.cs"/>
         <Compile Include="ZoneBlueprintPlanChest.cs"/>
+        <Compile Include="ZoneBlueprintPlanMaterials.cs"/>
+        <Compile Include="ZoneBlueprintMaterialHover.cs"/>
+        <Compile Include="BlueprintChestAssets.cs"/>
+        <Compile Include="ZoneBlueprintConstruction.cs"/>
+        <Compile Include="BlueprintPieceSupport.cs"/>
         <Compile Include="ZoneBlueprintPlanPreview.cs"/>
         <Compile Include="ZoneBlueprintDitherShader.cs"/>
         <Compile Include="ZoneBlueprintPreviewBuilder.cs"/>
@@ -218,16 +225,15 @@
         <Compile Include="ZoneBlueprintChestMapPins.cs"/>
         <Compile Include="ZoneBlueprintChestZdoRegistry.cs"/>
         <Compile Include="ZoneBlueprintDirectoryWatcher.cs"/>
+        <Compile Include="ZoneBlueprintDrag.cs"/>
         <Compile Include="ZoneBlueprintStoreBlueprintHelpers.cs"/>
         <Compile Include="ZoneBlueprintStore.cs"/>
-        <Compile Include="ZoneBlueprintStoreChest.cs"/>
-        <Compile Include="ZoneBlueprintStoreChestPatches.cs"/>
-        <Compile Include="ZoneBlueprintStoreChestPrefab.cs"/>
-        <Compile Include="ZoneBlueprintStoreChestRegistry.cs"/>
+        <Compile Include="ZoneBlueprintPlanChestPatches.cs"/>
         <Compile Include="ZoneBlueprintStoreDraftRepository.cs"/>
         <Compile Include="ZoneBlueprintStoreDtoHelpers.cs"/>
         <Compile Include="ZoneBlueprintStoreEconomy.cs"/>
-        <Compile Include="ZoneBlueprintStoreHoverPrompt.cs"/>
+        <Compile Include="ZoneBlueprintStoreTrade.cs"/>
+        <Compile Include="ZoneBlueprintStoreTradeUi.cs"/>
         <Compile Include="ZoneBlueprintStoreIdentity.cs"/>
         <Compile Include="ZoneBlueprintStoreIdentityHelpers.cs"/>
         <Compile Include="ZoneBlueprintStoreListActions.cs"/>
@@ -239,20 +245,16 @@
         <Compile Include="ZoneBlueprintStoreOffersUi.cs"/>
         <Compile Include="ZoneBlueprintStorePanelLayout.cs"/>
         <Compile Include="ZoneBlueprintStorePanelRuntime.cs"/>
-        <Compile Include="ZoneBlueprintStorePlacementHelpers.cs"/>
         <Compile Include="ZoneBlueprintStorePreviewActions.cs"/>
         <Compile Include="ZoneBlueprintStorePreviewTool.cs"/>
         <Compile Include="ZoneBlueprintStorePriceHelpers.cs"/>
         <Compile Include="ZoneBlueprintStorePriceRowsUi.cs"/>
-        <Compile Include="ZoneBlueprintStorePriceEditorUi.cs"/>
         <Compile Include="ZoneBlueprintStorePriceInputUi.cs"/>
-        <Compile Include="ZoneBlueprintStorePurchaseActions.cs"/>
         <Compile Include="ZoneBlueprintStorePriceIconStrip.cs"/>
         <Compile Include="ZoneBlueprintStorePreviewPayload.cs"/>
         <Compile Include="ZoneBlueprintStoreRpcTransport.cs"/>
         <Compile Include="ZoneBlueprintStoreUi.cs"/>
         <Compile Include="ZoneBlueprintStoreVisualHelpers.cs"/>
-        <Compile Include="ZoneBlueprintStoreWithdrawActions.cs"/>
         <Compile Include="ZoneBlueprintToolIcons.cs"/>
         <Compile Include="ZoneBlueprintToolMarker.cs"/>
         <Compile Include="ZoneBlueprintToolPieceFactory.cs"/>
@@ -296,6 +298,9 @@
         <EmbeddedResource Include="translations\English.yml"/>
         <EmbeddedResource Include="assets\PlanPreviewDither\Bundles\*.bundle">
             <LogicalName>Homestead.PlanPreview.%(Filename)%(Extension)</LogicalName>
+        </EmbeddedResource>
+        <EmbeddedResource Include="assets\BlueprintChest\Bundles\*.bundle">
+            <LogicalName>Homestead.BlueprintChest.%(Filename)%(Extension)</LogicalName>
         </EmbeddedResource>
         <EmbeddedResource Include="translations\Korean.yml"/>
         <Content Include="UpdateManifest.ps1"/>

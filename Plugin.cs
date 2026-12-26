@@ -11,7 +11,6 @@ namespace Homestead;
 
 [BepInPlugin(ModGUID, ModName, ModVersion)]
 [BepInDependency(ZoneBlueprintSaveAccess.ClanPluginGuid, BepInDependency.DependencyFlags.SoftDependency)]
-[BepInDependency("com.maxsch.valheim.contentswithin", BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency("sighsorry.InventorySlots", BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency("sighsorry.VeiledRecipes", BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency("Azumatt.AzuCraftyBoxes", BepInDependency.DependencyFlags.SoftDependency)]
@@ -25,11 +24,12 @@ namespace Homestead;
 public partial class HomesteadPlugin : BaseUnityPlugin
 {
     internal const string ModName = "Homestead";
-    internal const string ModVersion = "1.4.1";
+    internal const string ModVersion = "2.0.0";
     internal const string Author = "sighsorry";
     internal const string ModGUID = $"{Author}.{ModName}";
     internal const string DataStorageFolder = "Homestead";
     internal const string BlueprintStorageFolder = "Blueprints";
+    internal const string BlueprintOrderFile = "BlueprintOrder.json";
     internal const string PlanGhostStorageFolder = "PlanGhosts";
     internal const string BlueprintStoreStorageFolder = "Store";
 
@@ -49,6 +49,7 @@ public partial class HomesteadPlugin : BaseUnityPlugin
     internal static string DataStorageFullPath =>
         Path.Combine(global::Utils.GetSaveDataPath(FileHelpers.FileSource.Local), DataStorageFolder);
     internal static string BlueprintStorageFullPath => Path.Combine(DataStorageFullPath, BlueprintStorageFolder);
+    internal static string BlueprintOrderPath => Path.Combine(BlueprintStorageFullPath, BlueprintOrderFile);
     internal static string PlanGhostStorageFullPath => Path.Combine(DataStorageFullPath, PlanGhostStorageFolder);
     internal static string BlueprintStoreStorageFullPath => Path.Combine(DataStorageFullPath, BlueprintStoreStorageFolder);
     private static bool IsDedicatedServer =>
@@ -114,6 +115,11 @@ public partial class HomesteadPlugin : BaseUnityPlugin
         HomesteadFeatureBootstrap.Update();
     }
 
+    private void OnApplicationFocus(bool focused)
+    {
+        if (focused) ZoneBlueprintSaveToolMenu.CheckBlueprintOrder();
+    }
+
     private void SetupWatchers()
     {
         _configWatcher = new FileSystemWatcher(Paths.ConfigPath, ConfigFileName);
@@ -131,6 +137,27 @@ public partial class HomesteadPlugin : BaseUnityPlugin
         Directory.CreateDirectory(DataStorageFullPath);
         Directory.CreateDirectory(PlanGhostStorageFullPath);
         Directory.CreateDirectory(BlueprintStoreStorageFullPath);
+    }
+
+    private static void MoveBlueprintOrderIfNeeded()
+    {
+        string previous = Path.Combine(DataStorageFullPath, BlueprintOrderFile);
+        if (!File.Exists(previous)) return;
+        try
+        {
+            // Never let a stale copy restore a custom order after the player resets it.
+            string destination = BlueprintOrderPath;
+            if (File.Exists(destination))
+            {
+                destination = previous + ".bak";
+                if (File.Exists(destination)) destination = previous + "." + Guid.NewGuid().ToString("N") + ".bak";
+            }
+            File.Move(previous, destination);
+        }
+        catch (Exception ex)
+        {
+            HomesteadLogger.LogWarning($"Could not move the previous blueprint order from '{previous}': {ex.Message}");
+        }
     }
 
     private static void InstallEmbeddedBlueprintSamplesIfNeeded()
@@ -353,6 +380,7 @@ public partial class HomesteadPlugin : BaseUnityPlugin
             if (!IsDedicatedServer)
             {
                 InstallEmbeddedBlueprintSamplesIfNeeded();
+                MoveBlueprintOrderIfNeeded();
             }
         }
     }
@@ -368,13 +396,6 @@ public static class ToggleExtensions
             return value == HomesteadPlugin.Toggle.On;
         }
     }
-}
-
-public enum BlueprintAzuCraftyBoxesPullMode
-{
-    [ConfigChoice("Off")] Off,
-    [ConfigChoice("Confirm Only")] ConfirmOnly,
-    [ConfigChoice("Open and Confirm")] OpenAndConfirm
 }
 
 public enum BlueprintTerrainSupportMode

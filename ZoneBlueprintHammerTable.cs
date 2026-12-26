@@ -151,13 +151,149 @@ internal static class ZoneBlueprintHammerTable
         }
     }
 
+    private static PieceTable? _sellingWith;
+    private static int _sellList, _sellTag;
+    private static GameObject? _sellHint;
+
+    internal static void StartSelling()
+    {
+        Player? player = Player.m_localPlayer;
+        PieceTable? tool = player ? player.GetBuildTool() : null;
+        BuildUi? ui = Hud.instance ? Hud.instance.m_buildUi : null;
+        if (!GeneralConfig.CanUseTab || !player || !player.InPlaceMode() || !tool || !LooksLike(tool) || !ui ||
+            !HomesteadUi.CustomGUIFront) return;
+
+        ZoneBlueprintStoreUi.Close();
+        ui.OpenBuildMenu();
+        if (!BuildUiPatch.SelectHomestead(ui))
+        {
+            Hud.CloseBuildUi();
+            ZoneBlueprintStore.Open();
+            ZoneBlueprintStoreVisuals.Message(HomesteadLocalization.Text("hs_store_grid_unavailable"), MessageHud.MessageType.Center);
+            return;
+        }
+
+        _sellingWith = tool;
+        HomesteadUi gui = HomesteadUi.Instance;
+        _sellHint = gui.CreateText(HomesteadLocalization.Text("hs_store_select_to_sell"),
+            HomesteadUi.CustomGUIFront.transform, new Vector2(.5f, 1f), new Vector2(.5f, 1f),
+            new Vector2(-64f, -25f), gui.AveriaSerifBold, 20, gui.ValheimYellow, true, Color.black, 454f, 40f, false);
+        var label = _sellHint.GetComponent<Text>();
+        label.alignment = TextAnchor.MiddleCenter;
+        label.resizeTextForBestFit = true;
+        label.resizeTextMaxSize = 20;
+        label.resizeTextMinSize = 13;
+        gui.CreateButton(HomesteadLocalization.Text("hs_store_cancel"), _sellHint.transform, new Vector2(1, .5f),
+            new Vector2(1, .5f), new Vector2(58, 0), 106, 32).GetComponent<Button>().onClick.AddListener(CancelSelling);
+    }
+
+    private static void CancelSelling()
+    {
+        if (!_sellingWith) return;
+        StopSelling();
+        if (Hud.instance && Hud.instance.m_buildUi && Hud.instance.m_buildUi.gameObject.activeSelf) Hud.CloseBuildUi();
+        if (GeneralConfig.CanUseTab) ZoneBlueprintStore.Open();
+    }
+
+    internal static void StopSelling()
+    {
+        _sellingWith = null;
+        if (_sellHint) UnityEngine.Object.Destroy(_sellHint);
+        _sellHint = null;
+    }
+
+    internal static void UpdateSelling()
+    {
+        if (ReferenceEquals(_sellingWith, null)) return;
+        Player? player = Player.m_localPlayer;
+        if (!_sellingWith || !GeneralConfig.CanUseTab || !player || !player.InPlaceMode() ||
+            player.GetBuildTool() != _sellingWith || !Hud.instance)
+        {
+            StopSelling();
+            return;
+        }
+
+        BuildUi ui = Hud.instance.m_buildUi;
+        if (!ui || !ui.gameObject.activeSelf || Input.GetKeyDown(KeyCode.Escape) || BlueprintConfig.IsStoreBackHotkeyDown())
+            CancelSelling();
+        else if (!BuildUiPatch.InSellingCategory(ui)) StopSelling();
+    }
+
+    internal static void RefreshOpenBlueprintList()
+    {
+        if (_buildUi && BuildUiPatch.ShowingBlueprints(_buildUi, out int list))
+            _buildUi.SelectPieceList(list, refreshOnly: true);
+    }
+
     [HarmonyPatch(typeof(BuildUi))]
-    private static class BuildUiPatch
+    internal static class BuildUiPatch
     {
         private static readonly AccessTools.FieldRef<BuildUi, List<IPieceList>> Lists = AccessTools.FieldRefAccess<BuildUi, List<IPieceList>>("m_pieceLists");
         private static readonly AccessTools.FieldRef<BuildUi, List<Button>> Buttons = AccessTools.FieldRefAccess<BuildUi, List<Button>>("m_tabButtons");
         private static readonly AccessTools.FieldRef<BuildUi, TabHandler> Tabs = AccessTools.FieldRefAccess<BuildUi, TabHandler>("m_tabHandler");
         private static readonly AccessTools.FieldRef<BuildUi, int> CurrentList = AccessTools.FieldRefAccess<BuildUi, int>("m_currentPieceList");
+        private static readonly AccessTools.FieldRef<BuildUi, int> CurrentTag = AccessTools.FieldRefAccess<BuildUi, int>("m_currentTagId");
+        private static readonly AccessTools.FieldRef<BuildUi, List<BuildUiTagButton>> Rows = AccessTools.FieldRefAccess<BuildUi, List<BuildUiTagButton>>("m_tagButtons");
+        private static readonly AccessTools.FieldRef<BuildUi, TMP_InputField> Search = AccessTools.FieldRefAccess<BuildUi, TMP_InputField>("m_searchField");
+
+        internal static bool CanReorder(BuildUi ui, out int list) =>
+            ShowingBlueprints(ui, out list) && !_sellingWith && string.IsNullOrEmpty(Search(ui).text);
+
+        internal static bool ShowingBlueprints(BuildUi ui, out int list)
+        {
+            list = CurrentList(ui);
+            if (!GeneralConfig.CanUseTab || !ui.isActiveAndEnabled || (uint)list >= (uint)Lists(ui).Count) return false;
+            if (!ClientConfig.UseHammerCategory) return Lists(ui)[list] is HomesteadPieceList;
+            // DataForge assigns its own row IDs, including the Homestead category.
+            if (list != 0) return false;
+            foreach (var row in Rows(ui))
+                if (row && row.m_tagId == CurrentTag(ui)) return row.m_displayName == "$hs_hammer_category";
+            return false;
+        }
+
+        internal static bool SelectHomestead(BuildUi ui)
+        {
+            if (!string.IsNullOrEmpty(Search(ui).text)) Search(ui).text = "";
+            _sellList = ClientConfig.UseHammerCategory ? 0 : Lists(ui).FindIndex(list => list is HomesteadPieceList);
+            if (_sellList < 0) return false;
+            ui.SelectPieceList(_sellList);
+            if (ClientConfig.UseHammerCategory)
+            {
+                // Use the actual row: a layout mod may remap the tag ID.
+                BuildUiTagButton row = Rows(ui).FirstOrDefault(r => r && r.m_displayName == "$hs_hammer_category");
+                if (!row) return false;
+                _sellTag = row.m_tagId;
+                row.GetComponent<Button>().onClick.Invoke();
+            }
+            return InSellingCategory(ui);
+        }
+
+        internal static bool InSellingCategory(BuildUi ui) =>
+            CurrentList(ui) == _sellList && (ClientConfig.UseHammerCategory
+                ? _sellList == 0 && CurrentTag(ui) == _sellTag
+                : Lists(ui)[_sellList] is HomesteadPieceList);
+
+        // Both vanilla and SeneaL commit a selection here. Focus changes must never sell a piece.
+        [HarmonyPrefix, HarmonyPatch(nameof(BuildUi.OnSelectPiece), typeof(Piece))]
+        private static bool SelectForSale(BuildUi __instance, Piece __0)
+        {
+            if (ReferenceEquals(_sellingWith, null)) return true;
+            if (!InSellingCategory(__instance))
+            {
+                StopSelling();
+                return true;
+            }
+
+            var marker = __0 ? __0.GetComponent<ZoneBlueprintSaveToolMarker>() : null;
+            if (!marker || marker.Kind != ZoneBlueprintToolKind.Blueprint) return false;
+            bool valid = GeneralConfig.CanUseTab && _sellingWith && Player.m_localPlayer &&
+                         Player.m_localPlayer.GetBuildTool() == _sellingWith && __instance.gameObject.activeSelf;
+            StopSelling();
+            Hud.CloseBuildUi();
+            if (valid) ZoneBlueprintStorePriceInputUi.OpenPublish(marker.BlueprintName);
+            return false;
+        }
+
         [HarmonyPostfix, HarmonyPatch("Awake")]
         [HarmonyPriority(Priority.Last)]
         private static void Postfix(BuildUi __instance)
@@ -186,6 +322,7 @@ internal static class ZoneBlueprintHammerTable
         private static void AfterOpen(BuildUi __instance)
         {
             RefreshAccess(__instance);
+            ZoneBlueprintSaveToolMenu.CheckBlueprintOrder();
         }
 
         internal static void RefreshAccess(BuildUi __instance, bool refreshCategories = false)

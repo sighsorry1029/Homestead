@@ -10,10 +10,7 @@ internal static class ZoneBlueprintChestMapPins
 {
     private static readonly string[] ChestPrefabNames =
     [
-        ZoneBlueprintPlanChestPrefab.PrefabName,
-        ZoneBlueprintStoreChestPrefab.PricePrefabName,
-        ZoneBlueprintStoreChestPrefab.PurchasePrefabName,
-        ZoneBlueprintStoreChestPrefab.PayoutPrefabName
+        ZoneBlueprintPlanChestPrefab.PrefabName
     ];
 
     private static readonly HashSet<ZDOID> KnownChestIds = [];
@@ -152,14 +149,13 @@ internal static class ZoneBlueprintChestMapPins
             return;
         }
 
-        int prefabHash = zdo.GetPrefab();
         Minimap.PinData pin = minimap.AddPin(
             zdo.GetPosition(),
             Minimap.PinType.Icon3,
-            GetPinName(prefabHash),
+            HomesteadLocalization.Text("hs_blueprint_chest_name"),
             save: false,
             isChecked: false);
-        Sprite? icon = GetIcon(prefabHash);
+        Sprite? icon = ZoneBlueprintPlanChestPrefab.GetIcon();
         if (icon != null)
         {
             pin.m_icon = icon;
@@ -178,35 +174,7 @@ internal static class ZoneBlueprintChestMapPins
 
     private static bool IsChestPrefab(int prefabHash)
     {
-        return prefabHash == ZoneBlueprintPlanChestPrefab.PrefabHash ||
-               ZoneBlueprintStoreChestPrefab.IsStorePrefab(prefabHash);
-    }
-
-    private static Sprite? GetIcon(int prefabHash)
-    {
-        if (prefabHash == ZoneBlueprintPlanChestPrefab.PrefabHash)
-        {
-            return ZoneBlueprintPlanChestPrefab.GetIcon();
-        }
-
-        return ZoneBlueprintStoreChestPrefab.GetIconForPrefabHash(prefabHash);
-    }
-
-    private static string GetPinName(int prefabHash)
-    {
-        string token = prefabHash switch
-        {
-            var hash when hash == ZoneBlueprintPlanChestPrefab.PrefabHash => "hs_blueprint_chest_name",
-            var hash when hash == ZoneBlueprintStoreChestPrefab.PricePrefabHash => "hs_store_price_chest_name",
-            var hash when hash == ZoneBlueprintStoreChestPrefab.PurchasePrefabHash => "hs_store_purchase_chest_name",
-            var hash when hash == ZoneBlueprintStoreChestPrefab.PayoutPrefabHash => "hs_store_payout_chest_name",
-            _ => ""
-        };
-        return string.IsNullOrWhiteSpace(token)
-            ? "Homestead Chest"
-            : Localization.instance != null
-                ? Localization.instance.Localize(HomesteadLocalization.Token(token))
-                : HomesteadLocalization.Text(token);
+        return prefabHash == ZoneBlueprintPlanChestPrefab.PrefabHash;
     }
 
     private static void ClearPins(Minimap? minimap)

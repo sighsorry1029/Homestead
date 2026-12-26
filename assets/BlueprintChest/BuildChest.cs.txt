@@ -1,0 +1,342 @@
+using System;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.Rendering;
+using UnityEngine;
+using UnityEngine.Rendering;
+using Object = UnityEngine.Object;
+
+public static class BuildChest
+{
+    const string Root = "Assets/Chest/";
+    const string Name = "piece_chest_wood_blueprint";
+    static Material pine, flecks, flash, ring;
+
+    public static void Run()
+    {
+        var target = EditorUserBuildSettings.activeBuildTarget;
+        GraphicsDeviceType[] apis = target switch {
+            BuildTarget.StandaloneWindows64 => new[]{GraphicsDeviceType.Direct3D11,GraphicsDeviceType.Direct3D12,GraphicsDeviceType.Vulkan,GraphicsDeviceType.OpenGLCore},
+            BuildTarget.StandaloneLinux64 => new[]{GraphicsDeviceType.Vulkan,GraphicsDeviceType.OpenGLCore},
+            BuildTarget.StandaloneOSX => new[]{GraphicsDeviceType.Metal},
+            _ => throw new NotSupportedException(target.ToString())
+        };
+        PlayerSettings.colorSpace=ColorSpace.Linear;
+        PlayerSettings.SetUseDefaultGraphicsAPIs(target,false);
+        PlayerSettings.SetGraphicsAPIs(target,apis);
+        var settings = new SerializedObject(GraphicsSettings.GetGraphicsSettings());
+        settings.FindProperty("m_FogStripping").intValue=1;
+        foreach(string fog in new[]{"Linear","Exp","Exp2"})settings.FindProperty("m_FogKeep"+fog).boolValue=true;
+        settings.ApplyModifiedPropertiesWithoutUndo();
+        if (!AssetDatabase.IsValidFolder("Assets/Chest")) AssetDatabase.CreateFolder("Assets","Chest");
+        var atlas=Asset(ChestPaint.Atlas(),"Shipwright.asset");
+        pine=Asset(new Material(AssetDatabase.LoadAssetAtPath<Shader>("Assets/Drafting.shader")){mainTexture=atlas},"Timber.mat");
+        flecks=Asset(new Material(AssetDatabase.LoadAssetAtPath<Shader>("Assets/Flecks.shader")),"Flecks.mat");
+        var burstShader=AssetDatabase.LoadAssetAtPath<Shader>("Assets/Completion.shader");
+        flash=Asset(new Material(burstShader),"Flash.mat");
+        ring=Asset(new Material(burstShader),"Ring.mat");
+        ring.SetFloat("_Ring",1);
+        EditorUtility.SetDirty(ring);
+        var chest=CreateChest(atlas);
+        var table = new AssetBundleBuild {
+            assetBundleName="hsdraftingchest",
+            assetNames=new[]{Root+Name+".prefab",Root+"Deposit.prefab",Root+"Finish.prefab"}
+                .Concat(Clips("Pickup_Coins",4).Select(c=>AssetDatabase.GetAssetPath(c))).ToArray()
+        };
+        Effect("Deposit",10,.046f,.88f,.56f,true);
+        Effect("Finish",32,.077f,.82f,2.1f,true);
+        AssetDatabase.SaveAssets();
+        var dir=Path.Combine(Directory.GetParent(Application.dataPath).FullName,target.ToString());
+        Directory.CreateDirectory(dir);
+        if(AssetDatabase.GetDependencies(table.assetNames).Any(s=>s.EndsWith(".dll",StringComparison.OrdinalIgnoreCase)))
+            Debug.Log("Game component type references found. No assembly is included as an asset.");
+        var manifest=BuildPipeline.BuildAssetBundles(dir,new[]{table},BuildAssetBundleOptions.ChunkBasedCompression|BuildAssetBundleOptions.StrictMode,target);
+        if(!manifest)throw new Exception("Bundle build failed");
+        foreach(var shader in new[]{pine.shader,flecks.shader,burstShader})
+            if(ShaderUtil.GetShaderMessages(shader).Any(e=>e.severity==ShaderCompilerMessageSeverity.Error))
+                throw new Exception("Shader failed "+shader.name);
+        Debug.Log("Built blueprint chest "+target+" "+chest.name);
+    }
+
+    static T Asset<T>(T source,string path) where T: Object
+    {
+        AssetDatabase.CreateAsset(source,Root+path);
+        return source;
+    }
+
+    static GameObject Visual(Transform parent,string label,Mesh mesh)
+    {
+        var go=new GameObject(label){layer=10};
+        go.transform.SetParent(parent,false);
+        go.AddComponent<MeshFilter>().sharedMesh=mesh;
+        go.AddComponent<MeshRenderer>().sharedMaterial=pine;
+        return go;
+    }
+
+    static void Collider(GameObject go, Vector3 center, Vector3 size)
+    {
+        go.tag="leaky";
+        var hit=go.AddComponent<BoxCollider>();
+        hit.center=center;
+        hit.size=size;
+    }
+
+    static GameObject CreateChest(Texture2D paint)
+    {
+        GameObject root=new(Name){layer=10};
+        var net=root.AddComponent<ZNetView>();
+        net.m_persistent=true;
+        net.m_type=ZDO.ObjectType.Solid;
+        var box=root.AddComponent<Container>();
+        box.m_checkGuardStone=true;
+        box.m_autoDestroyEmpty=false;
+        box.m_privacy=Container.PrivacySetting.Public;
+        box.m_width=8;
+        box.m_height=4;
+        var piece=root.AddComponent<Piece>();
+        piece.m_name=box.m_name="$hs_blueprint_chest_name";
+        piece.m_description="$hs_blueprint_chest_desc";
+        piece.m_primaryTarget=piece.m_randomTarget=piece.m_targetNonPlayerBuilt=true;
+        piece.m_category=Piece.PieceCategory.Furniture;
+        piece.m_usage=Piece.UsageTagFlags.Furniture|Piece.UsageTagFlags.Storage;
+        piece.m_noInWater=piece.m_notOnTiltingSurface=piece.m_noClipping=true;
+        piece.m_canRotate=piece.m_canBeRemoved=true;
+        piece.m_returnResourceHeightOffset=1;
+        var wear=root.AddComponent<WearNTear>();
+        var body=Visual(root.transform,"Bench",Asset(ChestMesh.Body(),"Bench.asset"));
+        Collider(body,new Vector3(0,.34f,0),new Vector3(1.79f,.68f,1.035f));
+        // The rear lip stays solid even with the lid open.
+        Collider(body,new Vector3(0,.829f,.464f),new Vector3(1.75f,.30f,.103f));
+        Collider(body,new Vector3(1.074f,.567f,.055f),new Vector3(.212f,.636f,.225f));
+        const float runner=1.10f;
+        var slope=Quaternion.Euler(-19f,0,0);
+        var start=new Vector3(0,1.037f,.535f)-slope*Vector3.forward*runner;
+        var socket=new Vector3(0,-.064f,.407f);
+        var pivot=new Vector3(0,.83f,.405f);
+        var board=Visual(body.transform,"Board",Asset(ChestMesh.Lid(runner,socket),"Board.asset"));
+        board.transform.SetLocalPositionAndRotation(start,slope);
+        var joint=new GameObject("Socket").transform;
+        joint.SetParent(board.transform,false);
+        joint.localPosition=socket;
+        var length=Vector3.Distance(pivot,start+slope*socket);
+        var stays=Visual(body.transform,"Stays",Asset(ChestMesh.Stays(length),"Stays.asset"));
+        stays.transform.localPosition=pivot;
+        stays.SetActive(false);
+        // Container toggles fixed rail stops. Only the visual board travels between them.
+        GameObject Stop(string label,float distance)
+        {
+            var part=new GameObject(label){layer=10};
+            part.transform.SetParent(body.transform,false);
+            part.transform.SetLocalPositionAndRotation(start+slope*Vector3.forward*distance,slope);
+            return part;
+        }
+        box.m_closed=Stop("Closed",0);
+        box.m_open=Stop("Opened",.66f);
+        // WearNTear includes inactive colliders in its support bounds.
+        Collider(box.m_closed,new Vector3(0,.008f,runner-.559f),new Vector3(1.83f,.11f,1.136f));
+        box.m_open.SetActive(false);
+        wear.m_new=wear.m_worn=wear.m_broken=body;
+        wear.m_snow=Visual(box.m_closed.transform,"Snow",Asset(ChestMesh.Snow(),"Snow.asset")).GetComponent<MeshRenderer>();
+        wear.m_snow.transform.localPosition=Vector3.forward*runner;
+        wear.m_snow.gameObject.SetActive(false);
+        wear.m_noRoofWear=wear.m_noSupportWear=wear.m_burnable=wear.m_staticPosition=wear.m_triggerPrivateArea=true;
+        wear.m_supports=false;
+        wear.m_health=100;
+        wear.m_damages=new HitData.DamageModifiers {
+            m_blunt=HitData.DamageModifier.Resistant, m_slash=HitData.DamageModifier.Resistant,
+            m_pierce=HitData.DamageModifier.Resistant, m_chop=HitData.DamageModifier.Resistant,
+            m_pickaxe=HitData.DamageModifier.Resistant, m_fire=HitData.DamageModifier.Resistant,
+            m_frost=HitData.DamageModifier.Resistant, m_poison=HitData.DamageModifier.Immune, m_spirit=HitData.DamageModifier.Immune
+        };
+        piece.m_icon=ChestIcon.Make(root,paint,Root+"ChestIcon.png");
+        piece.m_placeEffect=Effect("SetDown",26,.088f,.085f,.74f,false);
+        box.m_openEffects=Effect("Unlatch",6,.035f,.82f,.33f,false);
+        box.m_closeEffects=Effect("Close",5,.044f,.7f,.4f,false);
+        wear.m_hitEffect=Effect("Knock",4,.035f,0f,.85f,false);
+        wear.m_destroyedEffect=Effect("Collapse",29,.082f,.42f,1.38f,false);
+        var p=PrefabUtility.SaveAsPrefabAsset(root,Root+Name+".prefab");
+        Object.DestroyImmediate(root);
+        return p;
+    }
+
+    static AudioClip[] Clips(string name,int count=1)
+    {
+        return Enumerable.Range(1,count).Select(i=>{
+            string path="Assets/VanillaSfx/"+name+(count==1?"":i.ToString("00"))+".ogg";
+            return AssetDatabase.LoadAssetAtPath<AudioClip>(path) ?? throw new Exception("Missing clip: "+path);
+        }).ToArray();
+    }
+
+    static AudioClip FinishClip()
+    {
+        const string path="Assets/FinishAir.wav";
+        var importer=AssetImporter.GetAtPath(path) as AudioImporter;
+        if(!importer)throw new Exception("Missing clip: "+path);
+        // Preserve the short, premixed impact instead of encoding it a second time.
+        var settings=importer.defaultSampleSettings;
+        if(settings.compressionFormat!=AudioCompressionFormat.PCM ||
+           settings.sampleRateSetting!=AudioSampleRateSetting.PreserveSampleRate ||
+           settings.loadType!=AudioClipLoadType.DecompressOnLoad)
+        {
+            settings.compressionFormat=AudioCompressionFormat.PCM;
+            settings.sampleRateSetting=AudioSampleRateSetting.PreserveSampleRate;
+            settings.loadType=AudioClipLoadType.DecompressOnLoad;
+            importer.defaultSampleSettings=settings;
+            importer.SaveAndReimport();
+        }
+        return AssetDatabase.LoadAssetAtPath<AudioClip>(path) ?? throw new Exception("Cannot load "+path);
+    }
+
+    static float Sound(GameObject target,AudioClip[] clips,float volume,float minPitch,float maxPitch,
+        float near=3,float far=30,AudioRolloffMode rolloff=AudioRolloffMode.Logarithmic,
+        float? maxVolume=null,float spread=0)
+    {
+        var audio=target.AddComponent<AudioSource>();
+        audio.spatialBlend=1;
+        audio.spread=spread;
+        audio.playOnAwake=false;
+        audio.minDistance=near;
+        audio.maxDistance=far;
+        if(rolloff==AudioRolloffMode.Custom)
+            audio.SetCustomCurve(AudioSourceCurveType.CustomRolloff,new AnimationCurve(
+                new Keyframe(.1f,1,-10.0039835f,-10.0039835f),new Keyframe(.2f,.5f,-2.5009959f,-2.5009959f),
+                new Keyframe(.4f,.25f,-.62524897f,-.62524897f),new Keyframe(.8f,.125f,-.15631224f,-.15631224f),
+                new Keyframe(1,0,-.10003988f,-.10003988f)));
+        audio.rolloffMode=rolloff;
+        audio.dopplerLevel=0;
+        var sfx=target.AddComponent<ZSFX>();
+        sfx.m_playOnAwake=true;
+        sfx.m_audioClips=clips;
+        sfx.m_minVol=volume;
+        sfx.m_maxVol=maxVolume ?? volume;
+        sfx.m_minPitch=minPitch;
+        sfx.m_maxPitch=maxPitch;
+        sfx.m_minDelay=sfx.m_maxDelay=0;
+        return clips.Max(c=>c.length)/minPitch;
+    }
+
+    static float AddSound(GameObject root)
+    {
+        switch(root.name)
+        {
+            case "SetDown": return Sound(root,Clips("UI_Build_Wood_",5),.9f,.8f,1.1f,spread:90);
+            case "Deposit": return Sound(root,Clips("UI_Build_Wood_",5),.9f,1.12f,1.22f,spread:90);
+            case "Unlatch": return Sound(root,Clips("Obliterator_Hatch_Open_",3),1,.9f,1,2,spread:30);
+            case "Close": return Sound(root,Clips("Obliterator_Hatch_Close_",3),1,.8f,1,5,30,AudioRolloffMode.Custom,spread:30);
+            case "Knock": return Sound(root,Clips("Crash_WoodBeam5_1"),.4f,1,1.2f,5,50,AudioRolloffMode.Custom);
+            case "Collapse": return Sound(root,Clips("UI_Build_Wood_Break_M_",4),1,.85f,1.1f,5,15,AudioRolloffMode.Linear,maxVolume:1.2f,spread:89);
+            case "Finish": return Sound(root,new[]{FinishClip()},1,1,1,5,30,AudioRolloffMode.Linear);
+            default: throw new ArgumentException(root.name);
+        }
+    }
+
+    static EffectList Effect(string name,short count,float size,float y,float speed,bool ink)
+    {
+        var root=new GameObject(name){layer=8};
+        float soundDuration=AddSound(root);
+        var ps=root.AddComponent<ParticleSystem>();
+        ps.Stop(true,ParticleSystemStopBehavior.StopEmittingAndClear);
+        var main=ps.main;
+        main.loop=false;
+        main.playOnAwake=true;
+        main.duration=Mathf.Max(.85f,soundDuration+.25f);
+        main.stopAction=ParticleSystemStopAction.Destroy;
+        main.cullingMode=ParticleSystemCullingMode.AlwaysSimulate;
+        main.simulationSpace=ParticleSystemSimulationSpace.World;
+        main.maxParticles=count;
+        main.startLifetime=new ParticleSystem.MinMaxCurve(.24f,ink?1f:.53f);
+        main.startSpeed=new ParticleSystem.MinMaxCurve(.15f*speed,speed);
+        main.startSize=new ParticleSystem.MinMaxCurve(size*.44f,size);
+        main.startRotation=new ParticleSystem.MinMaxCurve(0,Mathf.PI);
+        main.startColor=ink?new ParticleSystem.MinMaxGradient(new Color(.15f,.86f,1),new Color(.84f,1,1)):
+            new ParticleSystem.MinMaxGradient(new Color(.37f,.20f,.08f),new Color(.9f,.72f,.43f));
+        main.gravityModifier=ink?-.08f:.28f;
+        var shape=ps.shape;
+        shape.shapeType=ParticleSystemShapeType.Box;
+        shape.position=new Vector3(0,y,0);
+        shape.rotation=new Vector3(-90,0,0);
+        shape.scale=name=="Knock"?Vector3.one*.055f:new Vector3(1.56f,.92f,.1f);
+        shape.randomDirectionAmount=ink?.45f:.72f;
+        var emission=ps.emission;
+        emission.rateOverTime=0;
+        emission.SetBursts(new[]{new ParticleSystem.Burst(0,count)});
+        var fade=ps.colorOverLifetime;
+        fade.enabled=true;
+        Gradient gradient=new();
+        gradient.SetKeys(new[]{new GradientColorKey(Color.white,0),new GradientColorKey(Color.white,1)},
+            new[]{new GradientAlphaKey(1,0),new GradientAlphaKey(.9f,.43f),new GradientAlphaKey(0,1)});
+        fade.color=gradient;
+        var mr=ps.GetComponent<ParticleSystemRenderer>();
+        mr.sharedMaterial=flecks;
+        mr.shadowCastingMode=ShadowCastingMode.Off;
+        mr.receiveShadows=false;
+        if(name=="Finish")CompletionBurst(root,y);
+        var prefab=PrefabUtility.SaveAsPrefabAsset(root,Root+name+".prefab");
+        Object.DestroyImmediate(root);
+        return new EffectList{m_effectPrefabs=new[]{new EffectList.EffectData{m_enabled=true,m_prefab=prefab,m_variant=-1}}};
+    }
+
+    // The existing Finish root owns playback and cleanup. All layers start on the impact.
+    static void CompletionBurst(GameObject root,float y)
+    {
+        void Layer(string name,Material material,ParticleSystemRenderMode mode,short count,
+            float lifetime,float size,Color color,AnimationCurve growth)
+        {
+            var layer=new GameObject(name){layer=root.layer};
+            layer.transform.SetParent(root.transform,false);
+            layer.transform.localPosition=Vector3.up*y;
+            var ps=layer.AddComponent<ParticleSystem>();
+            ps.Stop(true,ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main=ps.main;
+            main.loop=false;
+            main.playOnAwake=true;
+            main.duration=lifetime;
+            main.startLifetime=lifetime;
+            main.startSpeed=0;
+            main.startSize=size;
+            main.startColor=color;
+            main.maxParticles=count;
+            main.simulationSpace=ParticleSystemSimulationSpace.World;
+            main.cullingMode=ParticleSystemCullingMode.AlwaysSimulate;
+            var emission=ps.emission;
+            emission.rateOverTime=0;
+            emission.SetBursts(new[]{new ParticleSystem.Burst(0,count)});
+            var shape=ps.shape;
+            shape.enabled=false;
+            var scale=ps.sizeOverLifetime;
+            scale.enabled=true;
+            scale.size=new ParticleSystem.MinMaxCurve(1,growth);
+            var fade=ps.colorOverLifetime;
+            fade.enabled=true;
+            var gradient=new Gradient();
+            gradient.SetKeys(new[]{new GradientColorKey(Color.white,0),new GradientColorKey(new Color(.3f,.9f,1),1)},
+                new[]{new GradientAlphaKey(.65f,0),new GradientAlphaKey(1,.05f/lifetime),new GradientAlphaKey(0,1)});
+            fade.color=gradient;
+            var renderer=ps.GetComponent<ParticleSystemRenderer>();
+            renderer.sharedMaterial=material;
+            renderer.renderMode=mode;
+            renderer.maxParticleSize=2;
+            renderer.shadowCastingMode=ShadowCastingMode.Off;
+            renderer.receiveShadows=false;
+            if(mode==ParticleSystemRenderMode.Stretch)
+            {
+                shape.enabled=true;
+                shape.shapeType=ParticleSystemShapeType.Sphere;
+                shape.radius=.16f;
+                main.startLifetime=new ParticleSystem.MinMaxCurve(.26f,lifetime);
+                main.startSpeed=new ParticleSystem.MinMaxCurve(3.8f,8.2f);
+                main.startSize=new ParticleSystem.MinMaxCurve(.04f,size);
+                main.gravityModifier=.55f;
+                renderer.velocityScale=.046f;
+                renderer.lengthScale=2.5f;
+            }
+        }
+        Layer("Flash",flash,ParticleSystemRenderMode.Billboard,1,.24f,3.2f,new Color(.68f,.97f,1),
+            new AnimationCurve(new Keyframe(0,.32f,0,5),new Keyframe(.21f,1),new Keyframe(1,.48f)));
+        Layer("Wave",ring,ParticleSystemRenderMode.HorizontalBillboard,1,.41f,4.9f,new Color(.26f,.93f,1),
+            new AnimationCurve(new Keyframe(0,.15f,0,1.95f),new Keyframe(1,1)));
+        Layer("Sparks",flecks,ParticleSystemRenderMode.Stretch,36,.54f,.09f,new Color(.69f,1,1),
+            AnimationCurve.EaseInOut(0,1,1,.08f));
+    }
+}

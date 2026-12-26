@@ -1,0 +1,58 @@
+using UnityEditor;
+using UnityEngine;
+using System.IO;
+
+// Orthographic projection of the actual closed meshes, also usable with -nographics.
+static class ChestIcon
+{
+    const int N=128;
+    public static Sprite Make(GameObject chest,Texture2D atlas,string path)
+    {
+        var icon=new Texture2D(N,N,TextureFormat.RGBA32,false);
+        Color[] pixels=new Color[N*N];
+        float[] depth=new float[N*N];
+        var camera=Quaternion.Inverse(Quaternion.LookRotation(new Vector3(-.46f,-.59f,1)));
+        foreach(var f in chest.GetComponentsInChildren<MeshFilter>())
+        {
+            Mesh mesh=f.sharedMesh;
+            var v=mesh.vertices; var uv=mesh.uv; var triangles=mesh.triangles;var colors=mesh.colors;
+            for(int i=0;i<v.Length;i++)
+                v[i]=camera*(f.transform.TransformPoint(v[i])-new Vector3(.04f,.53f,0))*49 + new Vector3(64,64,0);
+            for(int i=0;i<triangles.Length;i+=3)
+            {
+                int a=triangles[i], b=triangles[i+1], c=triangles[i+2];
+                var u=v[b]-v[a];var w=v[c]-v[a];
+                var normal=Vector3.Cross(u,w);
+                if(normal.z>=-.001f)continue;
+                float light=.74f+.56f*Mathf.Max(0,Vector3.Dot(normal.normalized,new Vector3(-.5f,.7f,-.6f)));
+                var min=Vector3.Min(v[a],Vector3.Min(v[b],v[c]));
+                var max=Vector3.Max(v[a],Vector3.Max(v[b],v[c]));
+                for(int y=Mathf.Max(0,(int)min.y);y<=max.y && y<N;y++)
+                for(int x=Mathf.Max(0,(int)min.x);x<=max.x && x<N;x++)
+                {
+                    float dx=x-v[a].x,dy=y-v[a].y;
+                    float s=(dx*w.y-dy*w.x)/normal.z, t=(dy*u.x-dx*u.y)/normal.z;
+                    if(s<0||t<0||s+t>1)continue;
+                    float z=v[a].z+s*u.z+t*w.z;
+                    int index=y*N+x;
+                    if(pixels[index].a>0 && z>=depth[index])continue;
+                    var tex=uv[a]*(1-s-t)+uv[b]*s+uv[c]*t;
+                    Color col=atlas.GetPixel((int)(tex.x*atlas.width),(int)(tex.y*atlas.height))*colors[a]*light;
+                    col.a=1;pixels[index]=col;depth[index]=z;
+                }
+            }
+        }
+        icon.SetPixels(pixels);icon.Apply();
+        File.WriteAllBytes(path,icon.EncodeToPNG());
+        Object.DestroyImmediate(icon);
+        AssetDatabase.ImportAsset(path,ImportAssetOptions.ForceSynchronousImport);
+        var importer=(TextureImporter)AssetImporter.GetAtPath(path);
+        importer.textureType=TextureImporterType.Sprite;
+        importer.spriteImportMode=SpriteImportMode.Single;
+        importer.alphaIsTransparency=true;
+        importer.mipmapEnabled=false;
+        importer.textureCompression=TextureImporterCompression.Uncompressed;
+        importer.SaveAndReimport();
+        return AssetDatabase.LoadAssetAtPath<Sprite>(path);
+    }
+}

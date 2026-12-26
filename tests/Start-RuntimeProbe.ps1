@@ -28,6 +28,7 @@ param(
     [string]$AssemblyPath,
     [switch]$CraftFromOnly,
     [string]$CraftFromAssemblyPath,
+    [string]$AzuCraftyBoxesAssemblyPath,
     [int]$Width = 1280,
     [int]$Height = 720
 )
@@ -36,6 +37,10 @@ $project = Split-Path -Parent $PSScriptRoot
 if ($ConfigManagerAssemblyPath) {
     if ($Role -ne 'client' -or ($PSBoundParameters.Keys -like '*Only')) { throw 'The configuration localization probe requires a separate client.' }
     $ConfigManagerAssemblyPath = (Resolve-Path -LiteralPath $ConfigManagerAssemblyPath).Path
+}
+if ($AzuCraftyBoxesAssemblyPath) {
+    if (-not $CraftFromOnly -or $CraftFromAssemblyPath) { throw 'Use the isolated material probe with one provider at a time.' }
+    if (-not (Test-Path -LiteralPath $AzuCraftyBoxesAssemblyPath -PathType Leaf)) { throw 'AzuCraftyBoxes DLL not found.' }
 }
 if ($CraftFromOnly) {
     if ($UiOnly -or $IconOnly -or $CameraTooltipOnly -or $PlacementOnly -or $GridOnly -or $RotationOnly -or $InfinityHammerOnly -or $ZenRedecorateOnly -or $ClanOnly -or $PathOfValheimanOnly -or $HammerModeOnly) { throw 'CFC material probe must run separately.' }
@@ -102,11 +107,19 @@ $stage = {
         Set-Content "$root/BepInEx/config/Homestead.German.yml" -Encoding ascii -Value "${grid}: Raster"
     }
     if ($CraftFromAssemblyPath) { Copy-Item -LiteralPath $CraftFromAssemblyPath -Destination "$root/BepInEx/plugins/CraftFrom.dll" -Force }
+    if ($AzuCraftyBoxesAssemblyPath) { Copy-Item -LiteralPath $AzuCraftyBoxesAssemblyPath -Destination "$root/BepInEx/plugins/AzuCraftyBoxes.dll" -Force }
     Copy-Item -LiteralPath "$project/tests/RuntimeProbe/bin/Debug/net48/RuntimeProbe.dll" -Destination "$root/BepInEx/plugins" -Force
     if ($HammerMenuOnly -and $HammerMenuModProfile) {
         $fixture = Join-Path $HammerMenuModProfile 'BepInEx'
-        Copy-Item -LiteralPath $SeneaLApiAssemblyPath, "$fixture/plugins/sighsorry-DataForge/DataForge.dll" -Destination "$root/BepInEx/plugins" -Force
-        Copy-Item -LiteralPath "$fixture/plugins/seneaL-SeneaL_UI/SeneaL-UI" -Destination "$root/BepInEx/plugins" -Recurse -Force
+        $layoutDll = "$fixture/plugins/sighsorry-DataForge/DataForge.dll"
+        if (-not (Test-Path -LiteralPath $layoutDll)) { $layoutDll = "$fixture/plugins/DataForge.dll" }
+        Copy-Item -LiteralPath $layoutDll -Destination "$root/BepInEx/plugins" -Force
+        if ($SeneaLApiAssemblyPath) {
+            $uiFolder = "$fixture/plugins/seneaL-SeneaL_UI/SeneaL-UI"
+            if (-not (Test-Path -LiteralPath $uiFolder)) { $uiFolder = "$fixture/plugins/SeneaL-UI" }
+            Copy-Item -LiteralPath $SeneaLApiAssemblyPath -Destination "$root/BepInEx/plugins" -Force
+            Copy-Item -LiteralPath $uiFolder -Destination "$root/BepInEx/plugins" -Recurse -Force
+        }
         New-Item -ItemType Directory -Force -Path "$root/BepInEx/config/DataForge" | Out-Null
         Copy-Item -LiteralPath "$fixture/config/DataForge/hammerLayout.on.yml" -Destination "$root/BepInEx/config/DataForge" -Force
     }
@@ -149,9 +162,13 @@ if ($ClanOnly) { $arguments += '-homestead-clan-probe' }
 if ($PathOfValheimanOnly) { $arguments += '-homestead-pov-probe' }
 if ($HammerModeOnly) { $arguments += '-homestead-hammer-probe' }
 if ($HammerMenuOnly) { $arguments += '-homestead-hammer-menu-probe' }
-if ($HammerMenuOnly -and $HammerMenuModProfile) { $arguments += '-homestead-expect-seneal-dataforge' }
+if ($HammerMenuOnly -and $HammerMenuModProfile) {
+    $arguments += '-homestead-expect-dataforge'
+    if ($SeneaLApiAssemblyPath) { $arguments += '-homestead-expect-seneal-dataforge' }
+}
 if ($CraftFromOnly) { $arguments += '-homestead-craftfrom-probe' }
 if ($CraftFromOnly -and $CraftFromAssemblyPath) { $arguments += '-homestead-expect-craftfrom' }
+if ($AzuCraftyBoxesAssemblyPath) { $arguments += '-homestead-expect-azu' }
 if ($Role -eq 'client') {
     $arguments += @('-screen-fullscreen','0','-screen-width',$Width,'-screen-height',$Height)
 }

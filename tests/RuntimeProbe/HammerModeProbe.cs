@@ -155,6 +155,8 @@ public sealed partial class Probe
         KeyValuePair<string, int>[] oldStations = stations?.ToArray();
         ItemDrop.ItemData[] oldInventory = player ? player.GetInventory().GetAllItems().ToArray() : null;
         var hooks = new Harmony("sighsorry.Homestead.HammerModeProbe");
+        var config = BepInEx.Bootstrap.Chainloader.PluginInfos["sighsorry.Homestead"].Instance.Config;
+        bool saveSettings = config.SaveOnConfigSet;
         void SetSetting(string field, string value)
         {
             ConfigEntryBase setting = (ConfigEntryBase)HammerType("BlueprintConfig").GetField(field, Any).GetValue(null);
@@ -163,17 +165,14 @@ public sealed partial class Probe
         }
         try
         {
-            if (player)
-            {
-                IEnumerator heldPreview = CheckHeldBlueprintPreview();
-                while (heldPreview.MoveNext()) yield return heldPreview.Current;
-            }
+            // Keep this fixture's rapid On/Off changes from racing the disk reload watcher.
+            config.SaveOnConfigSet = false;
+            if (player) PreparePlacementPlayer();
             pickup.SetValue(null, false);
             if (player) debug.SetValue(player, false);
             foreach (GlobalKeys key in keys.Keys) HammerSetKey(key, false);
             SetSetting("_terrainSupport", "Off");
             SetSetting("_planPreviewMeshMerge", "Off");
-            SetSetting("_azuCraftyBoxesPullMode", "OpenAndConfirm");
             Piece floor = ZNetScene.instance.GetPrefab("wood_floor").GetComponent<Piece>();
             Check(floor && floor.m_resources.Sum(r => r.m_amount) > 1, "Hammer fixture uses original registered floor recipe");
             object normal = HammerPolicy(player);
@@ -236,6 +235,17 @@ public sealed partial class Probe
             if (player)
             {
                 Check(HammerPreviewHasPendingMaterial(anchor), "incomplete normal blueprint keeps its pending mesh material");
+                var box = anchor.GetComponent<Container>();
+                var held = (GameObject)HammerInvoke(HammerType("ZoneBlueprintPlanChestPrefab"), "CreatePreview");
+                fixtures.Add(held);
+                var heldMeshes = held.GetComponentsInChildren<MeshFilter>(true);
+                var lid = box.transform.Find("Bench/Board");
+                Check(heldMeshes.Length == 2 && heldMeshes.Count(m => m.sharedMesh == lid.GetComponent<MeshFilter>().sharedMesh) == 1 &&
+                      !held.GetComponentInChildren<Collider>(true) && !held.GetComponentInChildren<ZNetView>(true),
+                    "held chest shows the body and one closed lid without placing a collider or network object");
+                Check(anchor.GetComponent<Piece>().m_icon && box.m_closed.activeSelf && !box.m_open.activeSelf &&
+                      lid.GetComponent<Renderer>().sharedMaterial.shader.name == "Homestead/DraftingChest",
+                    "registered chest has the bundled icon, shader and closed state");
                 GameObject transparentRoot = HammerPlanVisualRoot(anchor);
                 Renderer floorRenderer = transparentRoot.GetComponentsInChildren<Renderer>(true).First(r => r.enabled);
                 Material[] originalGhosts = floorRenderer.sharedMaterials;
@@ -280,6 +290,13 @@ public sealed partial class Probe
             if (player)
             {
                 Check(!HammerPreviewHasPendingMaterial(anchor), "fully funded Hammer preview uses the normal mesh material");
+                // MaterialMan applies queued property changes at the end of the frame.
+                yield return null;
+                var board = anchor.transform.Find("Bench/Board").GetComponent<Renderer>();
+                var ink = new MaterialPropertyBlock();
+                board.GetPropertyBlock(ink);
+                Check(ink.GetFloat("_Ready") > 0f && board.sharedMaterial.GetFloat("_Ready") == 0f,
+                    "funding lights the placed plan without changing the shared preview material");
                 Check(pendingRoot && HammerPlanVisualRoot(anchor) == pendingRoot, "funding the last piece preserves the existing preview root");
             }
 
@@ -292,24 +309,6 @@ public sealed partial class Probe
 
             if (player)
             {
-                ItemDrop.ItemData carried = HammerWood(woodCost * 3 + 3);
-                Check(player.GetInventory().AddItem(carried), "carry materials for configured automatic collection");
-                foreach (string trigger in new[] { "open", "confirm" })
-                {
-                    Component pullChest = HammerChest(name, center + Vector3.forward * (trigger == "open" ? 10f : 20f), fixtures);
-                    int beforePull = player.GetInventory().CountItems("$item_wood");
-                    Check((int)HammerInvoke(pullChest, "TryPullAvailableMaterials", player, trigger, false) == woodCost &&
-                        player.GetInventory().CountItems("$item_wood") == beforePull - woodCost &&
-                        (int)HammerInvoke(pullChest, "GetDepositedTotal") == woodCost,
-                        "configured " + trigger + " collection keeps the original material-deposit behavior in Hammer mode");
-                    Check((int)HammerInvoke(pullChest, "TryPullAvailableMaterials", player, trigger, false) == 0 &&
-                        player.GetInventory().CountItems("$item_wood") == beforePull - woodCost,
-                        "repeated " + trigger + " collection does not exceed the recipe requirement");
-                    pullChest.GetComponent<ZNetView>().GetZDO().Set("hs_plan_confirmed", true);
-                    HammerInvoke(pullChest, "CompleteCommittedConfirmation");
-                }
-
-                SetSetting("_azuCraftyBoxesPullMode", "Off");
                 HammerSetKey(GlobalKeys.NoBuildCost, false);
                 Component rejected = HammerChest(name, center + Vector3.back * 10f, fixtures);
                 Inventory rejectedSource = new Inventory("HammerRejectedDeposit", null, 2, 1);
@@ -328,6 +327,22 @@ public sealed partial class Probe
                     (int)HammerInvoke(rejected, "GetDepositedTotal") == 1 &&
                     rejected.GetComponent<ZNetView>().GetZDO().GetString("hs_plan_refund_payload", "") == rejectedPayload &&
                     HammerNewWood(beforeRejected) == 0, "rejected normal-world confirmation leaves its chest and deposit available without consumption");
+
+                // The rejected plan keeps its credit. Repeating confirmation must
+                // collect only the outstanding amount, including on the first pull.
+                Check(player.GetInventory().AddItem(HammerWood(woodCost + 2)), "carry more wood than the outstanding cost");
+                int balanceAfterPull = player.GetInventory().CountItems("$item_wood") - (woodCost - 1);
+                bool Confirming() => rejected && (bool)rejected.GetType().GetField("_confirmInProgress", Any).GetValue(rejected);
+                for (int attempt = 0; attempt < 2; ++attempt)
+                {
+                    HammerInvoke(rejected, "TryConfirm", player);
+                    rejectedDeadline = Time.realtimeSinceStartup + 15f;
+                    while (Confirming() && Time.realtimeSinceStartup < rejectedDeadline) yield return null;
+                    Check(rejected && !Confirming() && (int)HammerInvoke(rejected, "GetDepositedTotal") == woodCost &&
+                        player.GetInventory().CountItems("$item_wood") == balanceAfterPull,
+                        "manual confirmation only pulls outstanding wood (attempt " + (attempt + 1) + ")");
+                }
+                player.GetInventory().RemoveItem("$item_wood", balanceAfterPull);
                 rejected.GetComponent<ZNetView>().GetZDO().Set("hs_plan_confirmed", true);
                 HammerInvoke(rejected, "CompleteCommittedConfirmation");
 
@@ -359,12 +374,21 @@ public sealed partial class Probe
                     while (finish && Time.realtimeSinceStartup < deadline) yield return null;
                     Check(!finish, "Hammer plan finishes without known recipe, known/nearby workbench, or full materials (deposit " + deposit + ")");
                     Check(HammerNewWood(beforeBuildDrops) == 0 && player.GetInventory().CountItems("$item_wood") == inventoryBeforeBuild,
-                        "free confirmation consumes optional deposits without refunds or disabled automatic pulls (deposit " + deposit + ")");
+                        "free confirmation consumes optional deposits without refunds (deposit " + deposit + ")");
                     Piece[] built = FindObjectsByType<Piece>(FindObjectsSortMode.None).Where(p => p && p.GetComponent<ZNetView>() &&
                         p.GetComponent<ZNetView>().IsValid() && p.GetComponent<ZNetView>().GetZDO().GetLong(ZDOVars.s_creator, 0) == creator).ToArray();
                     Check(built.Length == 1, "free confirmation creates exactly one piece with its original creator (deposit " + deposit + ")");
                 }
                 CheckConfirmationPermissions(player);
+                HammerSetKey(GlobalKeys.NoBuildCost, false);
+                HammerSetKey(GlobalKeys.NoWorkbench, true);
+                known.Add("$item_wood");
+                stations[floor.m_craftingStation.m_name] = 1;
+                IEnumerator construction = CheckConstruction(player, fixtures, SetSetting);
+                while (construction.MoveNext()) yield return construction.Current;
+                // Initial world/hammer refresh can change the selection during the multi-frame preview check.
+                IEnumerator heldPreview = CheckHeldBlueprintPreview();
+                while (heldPreview.MoveNext()) yield return heldPreview.Current;
             }
         }
         finally
@@ -372,6 +396,7 @@ public sealed partial class Probe
             hooks.UnpatchSelf();
             Call("ZoneBlueprintConfirmation", "Reset");
             foreach (var setting in settings) setting.Key.BoxedValue = setting.Value;
+            config.SaveOnConfigSet = saveSettings;
             if (player)
             {
                 debug.SetValue(player, oldDebug);
@@ -445,20 +470,307 @@ public sealed partial class Probe
         priceType.GetProperty("Amount").SetValue(price, 3);
         IList prices = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(priceType));
         prices.Add(price);
-        ZDO zdo = ZDOMan.instance.CreateNewZDO(Vector3.up * 5000, "piece_chest_blueprint_store_purchase".GetStableHashCode());
+        var bag = new Inventory("checkout", null, 4, 2);
         try
         {
             HammerSetKey(GlobalKeys.NoCraftCost, true);
-            object[] args = { zdo, prices, "" };
-            Check(!(bool)HammerInvoke(HammerType("ZoneBlueprintStoreChest"), "CanTakePurchasePriceItems", args),
-                "Hammer/NoCraftCost cannot purchase an unpaid store blueprint");
-            HammerInvoke(HammerType("ZoneBlueprintStoreChest"), "SetDepositedPriceItems", zdo, prices);
-            Check((bool)HammerInvoke(HammerType("ZoneBlueprintStoreChest"), "TryTakePurchasePriceItems", args),
-                "store purchase still consumes its actual three-material price");
-            Check(!(bool)HammerInvoke(HammerType("ZoneBlueprintStoreChest"), "CanTakePurchasePriceItems", args),
-                "store payment cannot be reused after purchase");
+            bool Pay() => (bool)HammerInvoke(HammerType("ZoneBlueprintStoreTrade"), "Pay", bag, prices);
+            CfcAdd(bag, "Wood", 2);
+            Check(!Pay() && bag.CountItems("$item_wood") == 2, "Hammer/NoCraftCost cannot partially pay for a store blueprint");
+            CfcAdd(bag, "Wood", 1);
+            Check(Pay() && bag.NrOfItems() == 0, "store purchase still consumes its actual three-material price");
+            Check(!Pay(), "store payment cannot be reused after purchase");
         }
-        finally { ZDOMan.instance.DestroyZDO(zdo); HammerSetKey(GlobalKeys.NoCraftCost, false); }
+        finally { HammerSetKey(GlobalKeys.NoCraftCost, false); }
+    }
+
+    private IEnumerator CheckConstruction(Player player, ICollection<GameObject> fixtures, Action<string, string> setting)
+    {
+        if (ZoneSystem.instance.GetLocationIcon("StartTemple", out var spawn))
+        {
+            player.SetGodMode(true);
+            player.TeleportTo(new Vector3(spawn.x, 100f, spawn.z + 15f), Quaternion.identity, true);
+            float landedBy = Time.realtimeSinceStartup + 30f;
+            while ((player.IsTeleporting() || !player.IsOnGround()) && Time.realtimeSinceStartup < landedBy) yield return null;
+        }
+        string name = "probe_construction";
+        Component Place(string planName, Vector3 at)
+        {
+            Vector3 chestPosition = at - Vector3.right * 4;
+            chestPosition.y = ZoneSystem.instance.GetGroundHeight(chestPosition);
+            object result = HammerInvoke(HammerType("ZoneBlueprintPlanChestPrefab"), "PlacePlanChest",
+                planName, player, at, Quaternion.identity, chestPosition, Quaternion.identity);
+            if (!(bool)result.GetType().GetProperty("Success").GetValue(result))
+                throw new Exception("Local placement failed: " + result.GetType().GetProperty("Message").GetValue(result));
+            var placed = FindObjectsByType<Container>(FindObjectsSortMode.None)
+                .Where(c => Vector3.Distance(c.transform.position, chestPosition) < 0.05f)
+                .Select(c => c.GetComponent(HammerType("ZoneBlueprintPlanAnchor"))).Single(c => c);
+            fixtures.Add(placed.gameObject);
+            ((MonoBehaviour)placed).CancelInvoke();
+            return placed;
+        }
+        bool Shows(Component c, string key) => ((string)HammerInvoke(c, "GetPlanHoverText"))
+            .Contains((string)HammerInvoke(HammerType("HomesteadLocalization"), "Text", key));
+        Bounds Footprint(string prefab)
+        {
+            object[] args = { ZNetScene.instance.GetPrefab(prefab), Vector3.zero, Quaternion.identity, Vector3.one, null };
+            Check((bool)HammerInvoke(HammerType("HomesteadTerrainSupport"), "TryGetWearNTearBounds", args), prefab + " has a collider");
+            return (Bounds)args[4];
+        }
+        var pole = Footprint("wood_pole");
+        var deck = Footprint("wood_floor");
+        string poleY = (-pole.min.y).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+        string floorY = (pole.size.y - deck.min.y).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+        System.IO.File.AppendAllText(report, $"Post {pole} y={poleY}, deck {deck} y={floorY}\n");
+        object blueprint = Call("ZoneBlueprintFileFormat", "Deserialize", "#Name:" + name +
+            "\n#Pieces\nwood_floor;Building;0;18;0;0;0;0;1;\"\";1;1;1\n" +
+            "wood_floor;Building;0;" + floorY + ";0;0;0;0;1;\"\";1;1;1\n" +
+            "wood_pole;Building;0;" + poleY + ";0;0;0;0;1;\"\";1;1;1\n", name);
+        HammerInvoke(HammerType("ZoneBlueprintFileFormat"), "WriteFile",
+            (string)Call("ZoneBlueprintCommands", "GetBlueprintPath", name), blueprint);
+        Vector3 target = player.transform.position + Vector3.right * 5f;
+        target.y = ZoneSystem.instance.GetGroundHeight(target);
+        var anchor = Place(name, target);
+        Check((player.transform.position - anchor.transform.position).magnitude < 10f,
+            $"depositing player {player.transform.position} is near the chest {anchor.transform.position}");
+        var container = anchor.GetComponent<Container>();
+        var state = anchor.GetComponent<ZNetView>().GetZDO();
+        long creator = player.GetPlayerID() + 977;
+        state.Set(ZDOVars.s_creator, creator);
+        int cost = (int)HammerInvoke(anchor, "GetRequiredTotal");
+        int floorCost = ZNetScene.instance.GetPrefab("wood_floor").GetComponent<Piece>().m_resources.Sum(r => r.GetAmount(0));
+        Check(cost > floorCost * 2, "progressive construction fixture includes a post and two floors");
+        Piece[] Parts() => FindObjectsByType<Piece>(FindObjectsSortMode.None).Where(p => p && p.GetComponent<ZNetView>() &&
+            p.GetComponent<ZNetView>().IsValid() && p.GetComponent<ZNetView>().GetZDO().GetLong(ZDOVars.s_creator) == creator &&
+            p.GetComponent<ZNetView>().GetZDO().GetBool("sighsorry.Homestead.blueprint_piece")).ToArray();
+        player.GetInventory().GetAllItems().Clear();
+        void Deposit(Container chest, string resource, int count)
+        {
+            CfcAdd(player.GetInventory(), resource, count);
+            chest.SetInUse(true);
+            InventoryGui.instance.Show(chest);
+            AccessTools.Method(typeof(InventoryGui), "OnStackAll").Invoke(InventoryGui.instance, null);
+            // These cases exercise manual confirmation. Use vanilla's out-of-range
+            // close path to leave the deposit pending. ConstructionPair covers Hide.
+            AccessTools.Method(typeof(InventoryGui), "CloseContainer").Invoke(InventoryGui.instance, null);
+            InventoryGui.instance.Hide();
+        }
+        bool Busy(Component c) => c && (bool)c.GetType().GetField("_confirmInProgress", Any).GetValue(c);
+        IEnumerator Confirm(Component c)
+        {
+            HammerInvoke(c, "TryConfirm", player);
+            float timeout = Time.realtimeSinceStartup + 12f;
+            while (Busy(c) && Time.realtimeSinceStartup < timeout) yield return null;
+            Check(!Busy(c), "confirmation completes or releases its reservation");
+            yield return new WaitForSeconds(0.35f);
+        }
+        int postCost = cost - floorCost * 2;
+        Deposit(container, "Wood", postCost + floorCost);
+        yield return new WaitForSeconds(0.6f);
+        Check(!Busy(anchor) && (int)HammerInvoke(anchor, "GetDepositedTotal") == postCost + floorCost &&
+            Parts().Length == 0, "losing container range leaves the deposit available for manual confirmation");
+        // Keep the second plan airborne so it needs the explicit finish action.
+        var wholeTarget = player.transform.position + Vector3.left * 3f;
+        wholeTarget.y = ZoneSystem.instance.GetGroundHeight(wholeTarget) + 10f;
+        var whole = Place(name, wholeTarget);
+        var wholeBox = whole.GetComponent<Container>();
+        Check(Shows(anchor, "hs_blueprint_progress_confirm") && Shows(whole, "hs_blueprint_progress_confirm"),
+            "both underfunded chests offer partial construction");
+        var confirmation = Confirm(anchor);
+        while (confirmation.MoveNext()) yield return confirmation.Current;
+        Piece[] built = Parts();
+        Check(anchor && built.Length == 2 && built.All(p => p.transform.position.y < target.y + 3f),
+            "the chest builds bottom up despite reversed file order");
+        Deposit(wholeBox, "Wood", postCost + floorCost);
+        confirmation = Confirm(whole);
+        while (confirmation.MoveNext()) yield return confirmation.Current;
+        Check(whole && Shows(whole, "hs_blueprint_progress_confirm") &&
+            (int)HammerInvoke(whole, "GetDepositedTotal") == postCost + floorCost,
+            "an underfunded airborne plan holds its materials");
+        Deposit(wholeBox, "Wood", floorCost);
+        Check(Shows(whole, "hs_blueprint_finish_remaining") && Shows(whole, "hs_blueprint_finish_warning"),
+            "full funding offers a finish with a collapse warning");
+        Vector3 finishPosition = whole.transform.position;
+        confirmation = Confirm(whole);
+        while (confirmation.MoveNext()) yield return confirmation.Current;
+        Check(!whole, "fully funded manual finish completes the airborne plan");
+        var finishEffect = GameObject.Find("Finish(Clone)");
+        Check(finishEffect && Vector3.Distance(finishEffect.transform.position, finishPosition) < .01f &&
+              !finishEffect.GetComponent<ZNetView>(), "local completion effect outlives its chest without a new ZDO");
+        HammerInvoke(anchor, "ReloadPlan", true);
+        Check((int)HammerInvoke(anchor, "GetRequiredTotal") == floorCost &&
+            (int)HammerInvoke(anchor, "GetDepositedTotal") == 0, "reload preserves remaining cost and paid pieces");
+        var twinTarget = player.transform.position + Vector3.forward * 4;
+        twinTarget.y = ZoneSystem.instance.GetGroundHeight(twinTarget);
+        var twin = Place(name, twinTarget);
+        var twinChest = twin.GetComponent<Container>();
+        Check((int)HammerInvoke(twin, "GetRequiredTotal") == cost, "two chests for the same plan have independent progress");
+        Deposit(twinChest, "Wood", postCost + 1);
+        confirmation = Confirm(twin);
+        while (confirmation.MoveNext()) yield return confirmation.Current;
+        var twinState = twin.GetComponent<ZNetView>().GetZDO();
+        Check(twin && twinState.GetInt("hs_plan_built_count") == 1 &&
+              (int)HammerInvoke(twin, "GetDepositedTotal") == 1, "partial funding builds the post and retains one wood");
+        var first = built.Single(p => p.name.StartsWith("wood_pole", StringComparison.Ordinal));
+        var floorId = built.Single(p => p != first).GetComponent<ZNetView>().GetZDO().m_uid;
+        int previousRevision = state.GetInt("hs_plan_revision");
+        string progress = state.GetString("hs_plan_parts");
+        ZNetScene.instance.Destroy(first.gameObject);
+        yield return new WaitForSeconds(1f);
+        Check(anchor && twin, $"both placed chests remain after post removal (primary={anchor != null}, twin={twin != null})");
+        HammerInvoke(anchor, "Tick");
+        Check(state.GetInt("hs_plan_built_count") == 2 && state.GetInt("hs_plan_revision") == previousRevision &&
+              state.GetString("hs_plan_parts") == progress,
+              $"removing a post keeps both slots paid (built={state.GetInt("hs_plan_built_count")}, revision={state.GetInt("hs_plan_revision")})");
+        int amountDue = (int)HammerInvoke(anchor, "GetRequiredTotal");
+        int credit = (int)HammerInvoke(anchor, "GetDepositedTotal");
+        Check(amountDue == floorCost && credit == 0 && twinState.GetInt("hs_plan_built_count") == 1,
+              $"remaining cost and other chest are unchanged (cost={amountDue}, credit={credit}, twin={twinState.GetInt("hs_plan_built_count")})");
+        HammerInvoke(anchor, "ReloadPlan", true);
+        Check(Shows(anchor, "hs_blueprint_progress_confirm"), "a reloaded partial plan still requires materials");
+        Deposit(container, "Wood", postCost);
+        confirmation = Confirm(anchor);
+        while (confirmation.MoveNext()) yield return confirmation.Current;
+        Check(Parts().Length == 1 && Parts()[0].GetComponent<ZNetView>().GetZDO().m_uid == floorId &&
+            (int)HammerInvoke(anchor, "GetDepositedTotal") == postCost,
+            "enough wood for the removed post stays available for the next floor");
+        var beforeRefund = FindObjectsByType<ItemDrop>(FindObjectsSortMode.None);
+        ZNetScene.instance.Destroy(twin.gameObject);
+        yield return new WaitForSeconds(0.35f);
+        Check(HammerNewWood(beforeRefund) == 1, "removing a partial chest refunds only unused wood");
+        // Wait for the independent effect to finish before looking up the next one.
+        float finishDeadline = Time.time + 10f;
+        while (finishEffect && Time.time < finishDeadline) yield return null;
+        Check(!finishEffect, "whole-plan completion effect self-destructs after playback");
+        var stagedPosition = anchor.transform.position;
+        Deposit(container, "Wood", floorCost - postCost);
+        Check(anchor && Parts().Length == 1, "leaving range with full funding still allows manual confirmation");
+        confirmation = Confirm(anchor);
+        while (confirmation.MoveNext()) yield return confirmation.Current;
+        Check(!anchor && Parts().Length == 2 && Parts().All(p => p.name.StartsWith("wood_floor", StringComparison.Ordinal)),
+            "final confirmation builds only the high floor and removes the chest without replacing the post");
+        var stagedEffect = GameObject.Find("Finish(Clone)");
+        Check(stagedEffect && Vector3.Distance(stagedEffect.transform.position, stagedPosition) < .01f,
+            "staged completion plays a fresh effect at its chest");
+        string small = "probe_complete";
+        const string foundation = "stone_pillar";
+        Piece stone = ZNetScene.instance.GetPrefab(foundation).GetComponent<Piece>();
+        var column = Footprint(foundation);
+        var stoneKnown = (HashSet<string>)AccessTools.Field(typeof(Player), "m_knownMaterial").GetValue(player);
+        stoneKnown.Add("$item_stone");
+        if (stone.m_craftingStation)
+            ((Dictionary<string, int>)AccessTools.Field(typeof(Player), "m_knownStations").GetValue(player))[stone.m_craftingStation.m_name] = 1;
+        string columnY = (-column.min.y).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+        string deckY = (column.size.y - deck.min.y).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+        var twoMaterials = Call("ZoneBlueprintFileFormat", "Deserialize", "#Name:" + small +
+            "\n#Pieces\nwood_floor;Building;0;" + deckY + ";0;0;0;0;1;\"\";1;1;1\n" +
+            "wood_pole;Building;1;" + poleY + ";0;0;0;0;1;\"\";1;1;1\n" +
+            foundation + ";Building;0;" + columnY + ";0;0;0;0;1;\"\";1;1;1\n", small);
+        HammerInvoke(HammerType("ZoneBlueprintFileFormat"), "WriteFile",
+            (string)Call("ZoneBlueprintCommands", "GetBlueprintPath", small), twoMaterials);
+        target = player.transform.position + Vector3.back * 3f;
+        target.y = ZoneSystem.instance.GetGroundHeight(target);
+        var single = Place(small, target);
+        single.GetComponent<ZNetView>().GetZDO().Set(ZDOVars.s_creator, creator);
+        var one = single.GetComponent<Container>();
+        Deposit(one, "Wood", floorCost + postCost);
+        confirmation = Confirm(single);
+        while (confirmation.MoveNext()) yield return confirmation.Current;
+        Check(single && Parts().Length == 3 && Parts().Count(p => p.name.StartsWith("wood_pole", StringComparison.Ordinal)) == 1 &&
+            (int)HammerInvoke(single, "GetDepositedTotal") == floorCost,
+            "an affordable ground post builds beside missing stone while wood for the upper floor stays in escrow");
+        Deposit(one, "Stone", stone.m_resources.Sum(r => r.GetAmount(0)));
+        confirmation = Confirm(single);
+        while (confirmation.MoveNext()) yield return confirmation.Current;
+        Check(!single && Parts().Length == 5, "stone unlocks both bands with one confirmation");
+
+        // Build on a temporary contact, then remove it before the vanilla wear check.
+        string airborne = "probe_collapse";
+        object floating = Call("ZoneBlueprintFileFormat", "Deserialize", "#Name:" + airborne +
+            "\n#Pieces\nwood_floor;Building;0;25;0;0;0;0;1;\"\";1;1;1\n" +
+            "wood_floor;Building;0;28;0;0;0;0;1;\"\";1;1;1\n", airborne);
+        HammerInvoke(HammerType("ZoneBlueprintFileFormat"), "WriteFile",
+            (string)Call("ZoneBlueprintCommands", "GetBlueprintPath", airborne), floating);
+        var floatingPlan = Place(airborne, target + Vector3.right);
+        var floatingState = floatingPlan.GetComponent<ZNetView>().GetZDO();
+        floatingState.Set(ZDOVars.s_creator, creator);
+        var floatingBox = floatingPlan.GetComponent<Container>();
+        var support = new GameObject("Removable test footing") { layer = LayerMask.NameToLayer("terrain") };
+        fixtures.Add(support);
+        support.transform.position = target + Vector3.right + Vector3.up * (25f + deck.min.y - .5f);
+        support.AddComponent<BoxCollider>();
+        Physics.SyncTransforms();
+        Deposit(floatingBox, "Wood", floorCost);
+        confirmation = Confirm(floatingPlan);
+        while (confirmation.MoveNext()) yield return confirmation.Current;
+        var floatingPiece = Parts().Single(p => p.transform.position.y > target.y + 23f);
+        GameObject preview = HammerPlanVisualRoot(floatingPlan);
+        bool Visible(int slot) => preview.transform.GetChild(slot).GetComponentsInChildren<Renderer>().Any(r => r.enabled);
+        Check(preview && preview.transform.childCount == 2 && !Visible(0) && Visible(1),
+            "only the unpaid floor has a visible silhouette after partial construction");
+        Destroy(support);
+        yield return null;
+        Physics.SyncTransforms();
+        var dropBefore = FindObjectsByType<ItemDrop>(FindObjectsSortMode.None);
+        var wear = floatingPiece.GetComponent<WearNTear>();
+        wear.OnPlaced();
+        wear.UpdateWear(Time.time);
+        yield return new WaitForSeconds(1f);
+        HammerInvoke(floatingPlan, "Tick");
+        Check(!floatingPiece && floatingState.GetInt("hs_plan_built_count") == 1 &&
+            (int)HammerInvoke(floatingPlan, "GetRequiredTotal") == floorCost &&
+            (int)HammerInvoke(floatingPlan, "GetDepositedTotal") == 0 && HammerNewWood(dropBefore) == floorCost,
+            "vanilla collapse drops wood once without reopening the slot or crediting the chest");
+        Check(preview && preview == HammerPlanVisualRoot(floatingPlan) && !Visible(0) && Visible(1),
+            "collapse does not restore the missing silhouette");
+        setting("_planPreviewMeshMerge", "On");
+        HammerInvoke(floatingPlan, "ReloadPlan", true);
+        HammerInvoke(floatingPlan, "Tick");
+        preview = HammerPlanVisualRoot(floatingPlan);
+        Check(preview && preview.transform.childCount == 1 && Visible(0) &&
+            Mathf.Abs(preview.transform.GetChild(0).localPosition.y - 28f) < 0.01f,
+            "reloaded preview only creates geometry for the unfinished upper floor");
+        setting("_planPreviewMeshMerge", "Off");
+        Deposit(floatingBox, "Wood", floorCost);
+        confirmation = Confirm(floatingPlan);
+        while (confirmation.MoveNext()) yield return confirmation.Current;
+        Check(!floatingPlan && Parts().Length == 6 && Parts().Count(p => Mathf.Abs(p.transform.position.y - target.y - 28f) < 0.01f) == 1,
+            "after collapse the remaining materials complete only the upper floor");
+
+        // The first floor parents the combined renderer. Paying for it must not hide its neighbours.
+        const string grid = "probe_staged_merge";
+        string layout = "#Name:" + grid + "\n#Pieces\n" + string.Concat(Enumerable.Range(0, 9)
+            .Select(i => $"wood_floor;Building;{i % 3 * 2};0;{i / 3 * 2};0;0;0;1;\"\";1;1;1\n"));
+        HammerInvoke(HammerType("ZoneBlueprintFileFormat"), "WriteFile",
+            (string)Call("ZoneBlueprintCommands", "GetBlueprintPath", grid),
+            Call("ZoneBlueprintFileFormat", "Deserialize", layout, grid));
+        setting("_planPreviewMeshMerge", "On");
+        var at = player.transform.position + Vector3.forward * 3;
+        at.y = ZoneSystem.instance.GetGroundHeight(at);
+        var merged = Place(grid, at);
+        var meshRoot = HammerPlanVisualRoot(merged);
+        MeshFilter[] VisibleMeshes() => meshRoot.GetComponentsInChildren<MeshFilter>()
+            .Where(f => f.sharedMesh && f.GetComponent<MeshRenderer>().enabled).ToArray();
+        long Indices() => VisibleMeshes().Sum(f => Enumerable.Range(0, f.sharedMesh.subMeshCount)
+            .Sum(slot => (long)f.sharedMesh.GetIndexCount(slot)));
+        long all = Indices();
+        Check(all > 0 && VisibleMeshes().Any(f => f.sharedMesh.name == "Homestead plan preview"),
+            "nine adjacent floors use a combined pending mesh");
+        Deposit(merged.GetComponent<Container>(), "Wood", floorCost);
+        confirmation = Confirm(merged);
+        while (confirmation.MoveNext()) yield return confirmation.Current;
+        Check(Indices() * 9 == all * 8, "completing the first slot leaves eight floors in the combined mesh");
+        var paidFloor = FindObjectsByType<Piece>(FindObjectsSortMode.None).Single(p =>
+            p.name.StartsWith("wood_floor", StringComparison.Ordinal) && Vector3.Distance(p.transform.position, at) < .05f);
+        ZNetScene.instance.Destroy(paidFloor.gameObject);
+        yield return new WaitForSeconds(0.7f);
+        HammerInvoke(merged, "Tick");
+        Check(Indices() * 9 == all * 8, "deleting the first floor does not restore it in the combined mesh");
+        setting("_planPreviewMeshMerge", "Off");
+        HammerInvoke(merged, "Tick");
+        Check(Indices() * 9 == all * 8 && !meshRoot.transform.GetChild(0).GetComponentsInChildren<Renderer>().Any(r => r.enabled),
+            "disabling mesh merging keeps the paid slot hidden and all remaining geometry visible");
+        ZNetScene.instance.Destroy(merged.gameObject);
     }
 
     private void CheckHammerPlayerValidation(Player player, Piece floor, object blueprint, Vector3 center,
@@ -472,7 +784,7 @@ public sealed partial class Probe
         {
             hammerResult = null;
             IEnumerator routine = (IEnumerator)HammerInvoke(HammerType("ZoneBlueprintCommands"), "FinalizeBlueprintPlanAsync",
-                "hammer_validation", blueprint, player, center, Quaternion.identity, new Dictionary<string, int>(),
+                "hammer_validation", blueprint, player, center, Quaternion.identity, center, new Dictionary<string, int>(),
                 policy ?? HammerPolicy(player), player.GetPlayerID(), player.GetPlayerName(), -1,
                 (Func<bool>)(() => true), (Func<bool>)(() => { commits++; return false; }), callback);
             HammerDrain(routine);
@@ -500,8 +812,8 @@ public sealed partial class Probe
             "normal-world confirmation still requires discovery of the required station");
         if (floor.m_craftingStation) stations[floor.m_craftingStation.m_name] = 1;
         HammerSetKey(GlobalKeys.NoWorkbench, false);
-        Check(floor.m_craftingStation && !CraftingStation.HaveBuildStationInRange(floor.m_craftingStation.m_name, player.transform.position),
-            "station fixture has no nearby required workbench");
+        Check(floor.m_craftingStation && !CraftingStation.HaveBuildStationInRange(floor.m_craftingStation.m_name, center),
+            "the test chest is outside workbench range");
         Check(Failure(Run(), "hs_blueprint_missing_crafting_station") && commits == 0,
             "normal-world confirmation still requires an actual nearby workbench");
         HammerSetKey(GlobalKeys.NoCraftCost, true);

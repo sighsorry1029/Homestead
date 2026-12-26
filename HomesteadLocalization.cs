@@ -15,6 +15,7 @@ internal static class HomesteadLocalization
 {
     private static bool _loaded;
     private static string _currentLanguage = "English";
+    internal static string CurrentLanguage => _currentLanguage;
     private static ManualLogSource? _logger;
     private static readonly Dictionary<string, Dictionary<string, string>> LoadedTranslations = new(StringComparer.OrdinalIgnoreCase);
 

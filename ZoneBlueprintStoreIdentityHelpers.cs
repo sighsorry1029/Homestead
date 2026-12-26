@@ -51,7 +51,8 @@ internal static class ZoneBlueprintStoreAccess
         }
 
         ZDO character = ZDOMan.instance.GetZDO(peer.m_characterID);
-        if (character == null)
+        if (character == null || character.GetOwner() != sender || !Game.instance || !Game.instance.m_playerPrefab ||
+            character.GetPrefab() != Game.instance.m_playerPrefab.name.GetStableHashCode())
         {
             reason = HomesteadLocalization.Text("hs_store_character_missing");
             return false;

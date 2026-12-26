@@ -21,10 +21,7 @@ internal static class AzuCraftyBoxesCompat
     private const float FallbackRange = 20f;
     private static readonly HashSet<string> ProtectedContainerPrefabs = new(StringComparer.OrdinalIgnoreCase)
     {
-        ZoneBlueprintPlanChestPrefab.PrefabName,
-        ZoneBlueprintStoreChestPrefab.PricePrefabName,
-        ZoneBlueprintStoreChestPrefab.PurchasePrefabName,
-        ZoneBlueprintStoreChestPrefab.PayoutPrefabName
+        ZoneBlueprintPlanChestPrefab.PrefabName
     };
 
     private static bool _initialized;
@@ -99,7 +96,6 @@ internal static class AzuCraftyBoxesCompat
                 string containerPrefab = InvokeString(container, "GetPrefabName");
                 if (string.IsNullOrWhiteSpace(containerPrefab) ||
                     string.Equals(containerPrefab, ZoneBlueprintPlanChestPrefab.PrefabName, StringComparison.OrdinalIgnoreCase) ||
-                    ZoneBlueprintStoreChestPrefab.IsStorePrefabName(containerPrefab) ||
                     !CanItemBePulled(containerPrefab, requirement.PrefabName))
                 {
                     continue;

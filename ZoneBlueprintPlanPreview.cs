@@ -29,32 +29,34 @@ internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
     private bool _watchingMergeSetting;
     internal bool SettingsMatch => _meshMergeEnabled == BlueprintConfig.PlanPreviewMeshMerge;
 
-    internal void Initialize(List<ZoneBlueprintCommands.BlueprintLoadEntry> entries, HashSet<int> ready, Color color)
+    internal void Initialize(List<ZoneBlueprintCommands.BlueprintLoadEntry> entries, HashSet<int> ready, Color color, HashSet<int> built)
     {
         _color = color;
         var layouts = new Dictionary<(Vector3Int, Material), List<Batch>>();
-        foreach (var load in entries)
+        var lods = new ZoneBlueprintVisuals.PreviewLods();
+        for (int i = 0; i < entries.Count; i++)
         {
-            // Keep the funding index even when an entry has no visual.
-            CollectEntry(ZoneBlueprintVisuals.CreateEntryVisual(load.Entry, load.Prefab, transform), layouts);
+            // Keep the original index without recreating completed meshes on zone reload.
+            var load = entries[i];
+            CollectEntry(built.Contains(i) ? null : ZoneBlueprintVisuals.CreateEntryVisual(load.Entry, load.Prefab, transform, lods), layouts);
         }
 
         foreach (Batch batch in _batches) batch.Prepare(hasOriginalPieces: true, hasPendingPieces: true);
-        SetReady(ready);
+        SetReady(ready, built);
     }
 
-    internal static GameObject CreateStorePreview(ZoneBlueprintFile blueprint, string objectName, bool moving)
-        => CreatePreview(blueprint, objectName, placement: false, movingStore: moving);
+    internal static GameObject CreateStorePreview(ZoneBlueprintFile blueprint, string objectName)
+        => CreatePreview(blueprint, objectName, placement: false);
 
     internal static GameObject CreatePlacementPreview(ZoneBlueprintFile blueprint, string objectName)
-        => CreatePreview(blueprint, objectName, placement: true, movingStore: false);
+        => CreatePreview(blueprint, objectName, placement: true);
 
-    private static GameObject CreatePreview(ZoneBlueprintFile blueprint, string objectName, bool placement, bool movingStore)
+    private static GameObject CreatePreview(ZoneBlueprintFile blueprint, string objectName, bool placement)
     {
         GameObject root = ZoneBlueprintVisuals.CreateBlueprintVisualRoot(blueprint, objectName);
         var preview = root.AddComponent<ZoneBlueprintPlanPreview>();
         preview._placementPreview = placement;
-        preview._movingStorePreview = movingStore;
+        preview._movingStorePreview = !placement;
         preview._color = Color.white;
         var layouts = new Dictionary<(Vector3Int, Material), List<Batch>>();
         foreach (Transform child in root.transform)
@@ -65,12 +67,6 @@ internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
         BlueprintConfig.PlanPreviewMeshMergeChanged += preview.OnMergeChanged;
         preview._watchingMergeSetting = true;
         return root;
-    }
-
-    internal void LockStorePreview()
-    {
-        _movingStorePreview = false;
-        if (!_meshMergeEnabled || !SettingsMatch) Refresh(null);
     }
 
     private void OnMergeChanged(object sender, EventArgs args)
@@ -106,7 +102,7 @@ internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
             }
             if (batch == null)
             {
-                batch = new Batch(part.Materials, renderer.transform.worldToLocalMatrix);
+                batch = new Batch(part.Materials, renderer.transform.worldToLocalMatrix, !_placementPreview && !_movingStorePreview);
                 batches.Add(batch);
                 _batches.Add(batch);
             }
@@ -114,9 +110,9 @@ internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
         }
     }
 
-    internal void SetReady(HashSet<int> ready) => Refresh(ready);
+    internal void SetReady(HashSet<int> ready, HashSet<int> built) => Refresh(ready, built);
 
-    private void Refresh(HashSet<int>? ready)
+    private void Refresh(HashSet<int>? ready, HashSet<int>? built = null)
     {
         bool merge = BlueprintConfig.PlanPreviewMeshMerge;
         bool mergeChanged = merge != _meshMergeEnabled;
@@ -126,13 +122,23 @@ internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
         for (int i = 0; i < _entries.Count; i++)
         {
             Entry entry = _entries[i];
+            if (entry.Hidden) continue;
+            bool hidden = built?.Contains(i) == true;
             bool next = _placementPreview || (_movingStorePreview && !merge) || ready?.Contains(i) == true;
-            bool changed = entry.Ready != next;
+            bool changed = entry.Ready != next || hidden;
             if (!changed && (next || !mergeChanged)) continue;
             bool restoreOriginal = next && entry.Ready == false;
             entry.Ready = next;
+            entry.Hidden = hidden;
             foreach (Part part in entry.Parts)
             {
+                if (changed && merge && !mergeChanged && part.Batch != null) _dirty.Add(part.Batch);
+                if (hidden)
+                {
+                    // Combined outputs for other slots may still be parented here.
+                    part.Renderer.enabled = false;
+                    continue;
+                }
                 if (restoreOriginal)
                     part.Renderer.sharedMaterials = part.Materials;
                 else if (!next && (changed || part.Batch != null))
@@ -145,7 +151,6 @@ internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
                     else
                         part.Renderer.sharedMaterials = part.Pending ??= Array.ConvertAll(part.Materials, GhostFor);
                 }
-                if (changed && merge && !mergeChanged && part.Batch != null) _dirty.Add(part.Batch);
             }
         }
         IEnumerable<Batch> changedBatches = mergeChanged ? _batches : _dirty;
@@ -201,10 +206,11 @@ internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
             Material mat = materials[i];
             if (!mat || !mat.shader || mat.renderQueue > 2500 || mesh.GetTopology(i) != MeshTopology.Triangles ||
                 mesh.GetIndexCount(i) == 0) return false;
-            // The preview tolerates Custom/Piece surface-noise variation. Other custom vertex shaders
-            // can move the silhouette when the per-object transform changes.
+            // Keep a narrow allowlist. Other custom vertex shaders can move the silhouette
+            // when the per-object transform changes.
             string shader = mat.shader.name;
-            if (shader != "Custom/Piece" && !(shader == "Standard" && mat.GetFloat("_Mode") == 0f)) return false;
+            if (shader != "Custom/Piece" && shader != "Custom/StaticRock" &&
+                !(shader == "Standard" && mat.GetFloat("_Mode") == 0f)) return false;
         }
         return true;
     }
@@ -212,6 +218,7 @@ internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
     private sealed class Entry
     {
         internal bool? Ready;
+        internal bool Hidden;
         internal readonly List<Part> Parts = new();
         internal readonly Vector2 DitherOffset;
 
@@ -253,6 +260,10 @@ internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
 
     private sealed class Batch
     {
+        // A funding or construction change rebuilds the affected meshes. Limit how many
+        // dense rocks a single change can invalidate, while leaving static previews alone.
+        private const int PlanRockLimit = 12;
+        private readonly int _memberLimit;
         private readonly Material[] _materials;
         private readonly Matrix4x4 _worldToOutput;
         private readonly List<(Part Part, Mesh Mesh)> _members = new();
@@ -265,15 +276,17 @@ internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
         private int _vertices;
         internal bool HasOutputs => _pendingOutputs != null;
 
-        internal Batch(Material[] materials, Matrix4x4 worldToOutput)
+        internal Batch(Material[] materials, Matrix4x4 worldToOutput, bool isWorldPlan)
         {
             _materials = materials;
             _worldToOutput = worldToOutput;
+            _memberLimit = isWorldPlan && Array.Exists(materials, m => m.shader.name == "Custom/StaticRock")
+                ? PlanRockLimit : int.MaxValue;
         }
 
         internal bool CanAdd(Mesh mesh, Material[] materials, Matrix4x4 sourceMatrix)
         {
-            if (_vertices + mesh.vertexCount > MaxVertices || _materials.Length != materials.Length) return false;
+            if (_members.Count >= _memberLimit || _vertices + mesh.vertexCount > MaxVertices || _materials.Length != materials.Length) return false;
             for (int i = 0; i < materials.Length; i++)
                 if (_materials[i] != materials[i]) return false;
             // The first source's scale stays on the output renderer. Only bake a rotation and
@@ -326,7 +339,7 @@ internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
             {
                 var part = member.Part;
                 bool ready = part.Entry.Ready == true;
-                part.Renderer.enabled = ready ? _readyOutputs?.Active != true : _pendingOutputs?.Active != true;
+                part.Renderer.enabled = !part.Entry.Hidden && (ready ? _readyOutputs?.Active != true : _pendingOutputs?.Active != true);
                 if (!ready && dither && _pendingOutputs?.Active != true) part.ApplyDitherOffset(preview);
             }
         }
@@ -341,7 +354,7 @@ internal sealed class ZoneBlueprintPlanPreview : MonoBehaviour
                 for (int i = 0; i < _members.Count; i++)
                 {
                     var member = _members[i];
-                    if (member.Part.Entry.Ready != ready) continue;
+                    if (member.Part.Entry.Hidden || member.Part.Entry.Ready != ready) continue;
                     _inputs.Add(new CombineInstance { mesh = member.Mesh, transform = _transforms[i] });
                     dither?._inputOffsets.Add(member.Part.Entry.DitherOffset);
                 }

@@ -159,7 +159,8 @@ internal static class BlueprintConfig
 
     private static ConfigEntry<BlueprintTerrainSupportMode> _terrainSupport = null!;
     private static ConfigEntry<KeyboardShortcut> _chestConfirmHotkey = null!;
-    private static ConfigEntry<BlueprintAzuCraftyBoxesPullMode> _azuCraftyBoxesPullMode = null!;
+    private static ConfigEntry<int> _materialIconRows = null!;
+    private static ConfigEntry<float> _materialIconScale = null!;
     private static ConfigEntry<float> _terrainSupportContactTolerance = null!;
     private static ConfigEntry<float> _terrainSupportFeatherWidth = null!;
     private static ConfigEntry<int> _maxUploadKb = null!;
@@ -176,7 +177,6 @@ internal static class BlueprintConfig
     private static ConfigEntry<BlueprintStoreNotificationMode> _storeNotificationMode = null!;
     private static ConfigEntry<float> _storeNotificationButtonX = null!;
     private static ConfigEntry<float> _storeNotificationButtonY = null!;
-    private static ConfigEntry<KeyboardShortcut> _storeListModifierKey = null!;
     private static ConfigEntry<KeyboardShortcut> _storeBackHotkey = null!;
     private static ConfigEntry<float> _areaSaveMaxSide = null!;
     private static ConfigEntry<float> _areaSaveDefaultWidth = null!;
@@ -193,15 +193,12 @@ internal static class BlueprintConfig
     private static ConfigEntry<HomesteadPlugin.Toggle> _planPreviewMeshMerge = null!;
     private static readonly HashSet<string> BuiltInAreaDismantleProtectedPrefabs = new(StringComparer.OrdinalIgnoreCase)
     {
-        ZoneBlueprintPlanChestPrefab.PrefabName,
-        ZoneBlueprintStoreChestPrefab.PricePrefabName,
-        ZoneBlueprintStoreChestPrefab.PurchasePrefabName,
-        ZoneBlueprintStoreChestPrefab.PayoutPrefabName
+        ZoneBlueprintPlanChestPrefab.PrefabName
     };
 
     public static KeyboardShortcut ChestConfirmHotkey => _chestConfirmHotkey.Value;
-    public static bool AzuCraftyBoxesPullOnConfirm => _azuCraftyBoxesPullMode.Value != BlueprintAzuCraftyBoxesPullMode.Off;
-    public static bool AzuCraftyBoxesPullOnOpen => _azuCraftyBoxesPullMode.Value == BlueprintAzuCraftyBoxesPullMode.OpenAndConfirm;
+    internal static int MaterialIconRows => _materialIconRows.Value;
+    internal static float MaterialIconScale => _materialIconScale.Value;
     public static float TerrainSupportContactTolerance => Mathf.Clamp(_terrainSupportContactTolerance.Value, 0.01f, 2f);
     public static float TerrainSupportFeatherWidth => Mathf.Clamp(_terrainSupportFeatherWidth.Value, 0f, 64f);
     public static int MaxUploadKb => Mathf.Clamp(_maxUploadKb.Value, 64, 16384);
@@ -242,9 +239,6 @@ internal static class BlueprintConfig
         _storeNotificationButtonY.Value = Mathf.Clamp(offset.y, -3000f, 3000f);
     }
 
-    public static KeyboardShortcut StoreListModifierKey => _storeListModifierKey.Value;
-    public static string StoreListModifierLabel => ConfigValueHelpers.FormatShortcut(StoreListModifierKey);
-    public static bool IsStoreListModifierHeld() => ConfigValueHelpers.IsShortcutHeld(StoreListModifierKey, allowUnbound: true);
     public static KeyboardShortcut StoreBackHotkey => _storeBackHotkey.Value;
     public static string StoreBackHotkeyLabel => ConfigValueHelpers.FormatShortcut(StoreBackHotkey);
     public static bool IsStoreBackHotkeyDown() => ConfigValueHelpers.IsShortcutDown(StoreBackHotkey);
@@ -304,6 +298,7 @@ internal static class BlueprintConfig
 
     public static Color PreviewGhostColor => new(1f, 1f, 1f, _previewGhostAlpha.Value);
     public static bool PlanPreviewMeshMerge => _planPreviewMeshMerge.Value == HomesteadPlugin.Toggle.On;
+    internal static bool AlwaysRestoreTerrain => _terrainSupport.Value == BlueprintTerrainSupportMode.On;
     internal static event EventHandler PlanPreviewMeshMergeChanged
     {
         add => _planPreviewMeshMerge.SettingChanged += value;
@@ -330,7 +325,7 @@ internal static class BlueprintConfig
         _previewGhostAlpha = plugin.config(
             "07 - Blueprint",
             "Preview Ghost Alpha",
-            0.8f,
+            0.4f,
             new ConfigDescription(
                 "Opacity of pieces with missing materials in a placed blueprint chest. 0 hides them and 1 shows them at full opacity.",
                 new AcceptableValueRange<float>(0f, 1f),
@@ -349,18 +344,28 @@ internal static class BlueprintConfig
             "Blueprint Chest Confirm Hotkey",
             new KeyboardShortcut(KeyCode.E, KeyCode.LeftAlt),
             new ConfigDescription(
-                "Client-only hotkey for confirming a Homestead blueprint chest. The default is Alt+E.",
+                "Press Alt+E by default to collect missing materials and build supported pieces. If the chest already has all materials, this finishes the remaining pieces without checking support.",
                 null,
                 new ConfigurationManagerAttributes { Order = 1000 }),
             synchronizedSetting: false);
-        _azuCraftyBoxesPullMode = plugin.config(
+        _materialIconRows = plugin.config(
             "07 - Blueprint",
-            "AzuCraftyBoxes Pull Mode",
-            BlueprintAzuCraftyBoxesPullMode.ConfirmOnly,
+            "Blueprint Material Icon Rows",
+            2,
             new ConfigDescription(
-                "Pulls missing blueprint materials from allowed nearby containers using CraftFrom when installed, otherwise AzuCraftyBoxes. ConfirmOnly pulls when confirming the blueprint. OpenAndConfirm also pulls before opening the blueprint chest. The existing setting name is retained to preserve saved preferences.",
-                null,
-                new ConfigurationManagerAttributes { Order = 940 }));
+                "Show up to five missing materials per row, largest shortage first. Set to 0 to hide the Homestead grid. The InventorySlots chest preview takes priority when visible.",
+                new AcceptableValueRange<int>(0, 4),
+                new ConfigurationManagerAttributes { Order = 998 }),
+            synchronizedSetting: false);
+        _materialIconScale = plugin.config(
+            "07 - Blueprint",
+            "Blueprint Material Icon Scale",
+            1f,
+            new ConfigDescription(
+                "Scale the material icons and counts shown below the blueprint chest controls.",
+                new AcceptableValueRange<float>(0.5f, 2f),
+                new ConfigurationManagerAttributes { Order = 996 }),
+            synchronizedSetting: false);
         _terrainSupportContactTolerance = plugin.config(
             "07 - Blueprint",
             "Blueprint Terrain Support Contact Tolerance",
@@ -414,7 +419,7 @@ internal static class BlueprintConfig
             "Blueprint Chest Timeout Minutes",
             30,
             new ConfigDescription(
-                "Minutes since last interaction before empty Homestead blueprint/build/store chests are removed. Set to 0 to disable automatic chest cleanup. A chest is kept while it has visible items, absorbed materials, price items, purchase deposits, or payout contents.",
+                "Minutes since last interaction before empty Homestead construction chests are removed. Set to 0 to disable automatic chest cleanup. A chest is kept while it has items or deposited materials.",
                 new AcceptableValueRange<int>(0, 60),
                 new ConfigurationManagerAttributes { Order = 960 }));
         _chestMapIconSize = plugin.config(
@@ -422,7 +427,7 @@ internal static class BlueprintConfig
             "Blueprint Chest Map Icon Size",
             1,
             new ConfigDescription(
-                "Client-only icon size for your Homestead blueprint/build/store chests on the large map. Set to 0 to hide these map icons.",
+                "Client-only icon size for your Homestead construction chests on the large map. Set to 0 to hide these map icons.",
                 new AcceptableValueRange<int>(0, 10),
                 new ConfigurationManagerAttributes { Order = 990 }),
             synchronizedSetting: false);
@@ -431,7 +436,7 @@ internal static class BlueprintConfig
             "Max Active Blueprint Chests Per SteamID",
             5,
             new ConfigDescription(
-                "Maximum active Homestead blueprint/build/store chests per Steam/platform identity. Set to 0 to disable this limit. If a platform identity cannot be resolved, Homestead falls back to the Valheim playerID.",
+                "Maximum active Homestead construction chests per Steam/platform identity. Set to 0 to disable this limit. If a platform identity cannot be resolved, Homestead falls back to the Valheim playerID.",
                 new AcceptableValueRange<int>(0, 50),
                 new ConfigurationManagerAttributes { Order = 970 }));
         _storeLargePanelX = plugin.config(
@@ -497,15 +502,6 @@ internal static class BlueprintConfig
                 new AcceptableValueRange<float>(-3000f, 3000f),
                 new ConfigurationManagerAttributes { Browsable = false }),
             synchronizedSetting: false);
-        _storeListModifierKey = plugin.config(
-            "08 - Blueprint Store",
-            "Blueprint Store List Modifier Key",
-            new KeyboardShortcut(KeyCode.LeftAlt),
-            new ConfigDescription(
-                "Client-only modifier key held while left-clicking a blueprint in the Homestead build tab to place its Blueprint Store price chest. Set to None to use left-click without a modifier.",
-                null,
-                new ConfigurationManagerAttributes { Order = 940 }),
-            synchronizedSetting: false);
         _storeBackHotkey = plugin.config(
             "08 - Blueprint Store",
             "Blueprint Store Back Hotkey",
@@ -559,7 +555,7 @@ internal static class BlueprintConfig
             "06 - Area Tools",
             "Area Dismantle Prefab Blacklist",
             "piece_stuward",
-            "Comma-separated additional prefab names that Area Dismantle will never dismantle. Homestead blueprint/store chests are always protected internally.",
+            "Comma-separated additional prefab names that Area Dismantle will never dismantle. Homestead construction chests are always protected internally.",
             order: 960);
         PruneBuiltInAreaDismantleBlacklistEntries();
         _areaToolUniformScaleModifierKey = plugin.config(

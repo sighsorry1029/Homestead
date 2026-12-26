@@ -11,6 +11,8 @@ internal static class ZoneBlueprintPurchaseDelivery
 {
     private const string RequestRpc = "sighsorry.Homestead_ClaimPurchaseV1";
     private const string ResultRpc = "sighsorry.Homestead_ClaimPurchaseResultV1";
+    private const string HelloRpc = "sighsorry.Homestead_DeliveryHelloV1";
+    private const string ReadyRpc = "sighsorry.Homestead_DeliveryReadyV1";
     private const float RetrySeconds = 8f;
     private static readonly HashSet<ZNetPeer> Supported = new();
     private static readonly Dictionary<ZNetPeer, float> NextFetch = new();
@@ -19,6 +21,18 @@ internal static class ZoneBlueprintPurchaseDelivery
 
     internal static void Register(ZNetPeer peer)
     {
+        peer.m_rpc.Register<int>(HelloRpc, (_, protocol) =>
+        {
+            if (protocol != 1 || !ZNet.instance || !ZNet.instance.IsServer() || !peer.IsReady() ||
+                ZNet.instance.GetPeer(peer.m_uid) != peer) return;
+            Supported.Add(peer);
+            peer.m_rpc.Invoke(ReadyRpc, 1);
+        });
+        peer.m_rpc.Register<int>(ReadyRpc, (_, protocol) =>
+        {
+            if (protocol == 1 && ZNet.instance && !ZNet.instance.IsServer() && peer.IsReady() &&
+                ZNet.instance.GetServerPeer() == peer && Supported.Add(peer)) Reset();
+        });
         peer.m_rpc.Register<ZPackage>(RequestRpc, (_, packet) => ReceiveRequest(peer, packet));
         peer.m_rpc.Register<ZPackage>(ResultRpc, (_, packet) =>
         {
@@ -34,9 +48,10 @@ internal static class ZoneBlueprintPurchaseDelivery
         });
     }
 
-    internal static void Enable(ZNetPeer peer)
+    internal static void CheckServer()
     {
-        if (Supported.Add(peer) && !ZNet.instance.IsServer()) Reset();
+        var server = ZNet.instance.GetServerPeer();
+        if (server != null && server.IsReady() && !Supported.Contains(server)) server.m_rpc.Invoke(HelloRpc, 1);
     }
 
     internal static bool CanRecover(long sender) => sender == 0 || Supported.Contains(ZNet.instance.GetPeer(sender));

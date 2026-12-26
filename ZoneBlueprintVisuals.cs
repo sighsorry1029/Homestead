@@ -223,7 +223,7 @@ internal static class ZoneBlueprintVisuals
 
     public static GameObject CreateBlueprintVisualRoot(ZoneBlueprintFile blueprint, string objectName)
     {
-        return CreateBlueprintVisualRoot(blueprint.Entries.Where(ZoneBlueprintCommands.IsLoadableBlueprintEntry), objectName);
+        return CreateBlueprintVisualRoot(blueprint.Entries.Where(ZoneBlueprintCommands.IsLoadableBlueprintEntry), objectName, new PreviewLods());
     }
 
     public static GameObject CreatePrefabVisualRoot(GameObject prefab, string objectName)
@@ -239,7 +239,7 @@ internal static class ZoneBlueprintVisuals
         return root;
     }
 
-    private static GameObject CreateBlueprintVisualRoot(IEnumerable<ZoneBlueprintEntry> entries, string objectName)
+    private static GameObject CreateBlueprintVisualRoot(IEnumerable<ZoneBlueprintEntry> entries, string objectName, PreviewLods? lods = null)
     {
         GameObject root = new(objectName);
         foreach (ZoneBlueprintEntry entry in entries)
@@ -250,32 +250,81 @@ internal static class ZoneBlueprintVisuals
                 continue;
             }
 
-            CreateEntryVisual(entry, prefab, root.transform);
+            CreateEntryVisual(entry, prefab, root.transform, lods);
         }
 
         return root;
     }
 
-    internal static GameObject? CreateEntryVisual(ZoneBlueprintEntry entry, GameObject prefab, Transform parent)
+    // Preview copies have no LODGroup to hide the other levels. Resolve each prefab once per build.
+    internal sealed class PreviewLods
+    {
+        private readonly Dictionary<GameObject, HashSet<Renderer>?> _excluded = new();
+
+        internal HashSet<Renderer>? Excluded(GameObject prefab)
+        {
+            if (_excluded.TryGetValue(prefab, out var skipped)) return skipped;
+            HashSet<Renderer>? retained = null;
+            foreach (LODGroup group in prefab.GetComponentsInChildren<LODGroup>(true))
+            {
+                if (!group.enabled || group.lodCount < 2 || !ActiveInPrefab(group.transform, prefab.transform)) continue;
+                bool selected = false;
+                foreach (LOD level in group.GetLODs())
+                {
+                    if (selected)
+                    {
+                        (skipped ??= new()).UnionWith(level.renderers);
+                    }
+                    else if (level.renderers.Any(r => CanCopy(r, prefab.transform)))
+                    {
+                        (retained ??= new()).UnionWith(level.renderers);
+                        selected = true;
+                    }
+                }
+            }
+            // Some prefabs reuse renderers between levels or groups.
+            if (retained != null) skipped?.ExceptWith(retained);
+            return _excluded[prefab] = skipped;
+        }
+
+        private static bool CanCopy(Renderer renderer, Transform root)
+        {
+            if (!renderer || !renderer.enabled || !ActiveInPrefab(renderer.transform, root)) return false;
+            return renderer is MeshRenderer && renderer.TryGetComponent<MeshFilter>(out var filter) && filter.sharedMesh ||
+                   renderer is SkinnedMeshRenderer skinned && skinned.sharedMesh;
+        }
+
+        private static bool ActiveInPrefab(Transform node, Transform root)
+        {
+            for (; node && node.gameObject.activeSelf; node = node.parent)
+                if (node == root) return true;
+            return false;
+        }
+    }
+
+    internal static GameObject? CreateEntryVisual(ZoneBlueprintEntry entry, GameObject prefab, Transform parent, PreviewLods? lods)
     {
         GameObject child = new(entry.Prefab);
         child.transform.SetParent(parent, false);
         child.transform.localPosition = FromVector(entry.LocalPos);
         child.transform.localRotation = FromQuaternion(entry.LocalRot);
         child.transform.localScale = FromVector(entry.Scale);
-        if (CopyVisuals(prefab.transform, child.transform) != 0) return child;
+        if (CopyVisuals(prefab.transform, child.transform, lods?.Excluded(prefab)) != 0) return child;
         Object.Destroy(child);
         return null;
     }
 
     public static int CopyVisuals(Transform source, Transform target)
+        => CopyVisuals(source, target, null);
+
+    private static int CopyVisuals(Transform source, Transform target, HashSet<Renderer>? excluded)
     {
         if (!source.gameObject.activeSelf)
         {
             return 0;
         }
 
-        int copied = CopyRenderer(source, target);
+        int copied = CopyRenderer(source, target, excluded);
         foreach (Transform sourceChild in source)
         {
             GameObject targetChild = new(sourceChild.name);
@@ -284,7 +333,7 @@ internal static class ZoneBlueprintVisuals
             targetChild.transform.localRotation = sourceChild.localRotation;
             targetChild.transform.localScale = sourceChild.localScale;
 
-            int childCopied = CopyVisuals(sourceChild, targetChild.transform);
+            int childCopied = CopyVisuals(sourceChild, targetChild.transform, excluded);
             if (childCopied == 0)
             {
                 Object.Destroy(targetChild);
@@ -296,11 +345,11 @@ internal static class ZoneBlueprintVisuals
         return copied;
     }
 
-    private static int CopyRenderer(Transform source, Transform target)
+    private static int CopyRenderer(Transform source, Transform target, HashSet<Renderer>? excluded)
     {
         MeshFilter meshFilter = source.GetComponent<MeshFilter>();
         MeshRenderer meshRenderer = source.GetComponent<MeshRenderer>();
-        if (meshFilter != null && meshFilter.sharedMesh != null && meshRenderer != null && meshRenderer.enabled)
+        if (meshFilter != null && meshFilter.sharedMesh != null && meshRenderer != null && meshRenderer.enabled && excluded?.Contains(meshRenderer) != true)
         {
             MeshFilter targetFilter = target.gameObject.AddComponent<MeshFilter>();
             MeshRenderer targetRenderer = target.gameObject.AddComponent<MeshRenderer>();
@@ -312,7 +361,7 @@ internal static class ZoneBlueprintVisuals
         }
 
         SkinnedMeshRenderer skinnedRenderer = source.GetComponent<SkinnedMeshRenderer>();
-        if (skinnedRenderer != null && skinnedRenderer.sharedMesh != null && skinnedRenderer.enabled)
+        if (skinnedRenderer != null && skinnedRenderer.sharedMesh != null && skinnedRenderer.enabled && excluded?.Contains(skinnedRenderer) != true)
         {
             SkinnedMeshRenderer targetRenderer = target.gameObject.AddComponent<SkinnedMeshRenderer>();
             targetRenderer.sharedMesh = skinnedRenderer.sharedMesh;

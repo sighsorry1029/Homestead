@@ -39,18 +39,7 @@ internal static class ZoneBlueprintChestInventoryScroll
 
     private static bool ShouldKeepAtTop(Container? container)
     {
-        if (!container)
-        {
-            return false;
-        }
-
-        if (ZoneBlueprintPlanAnchor.TryGetAnchor(container, out _))
-        {
-            return true;
-        }
-
-        return ZoneBlueprintStoreChestPatchHelper.TryGetStoreChest(container, out ZoneBlueprintStoreChest chest) &&
-               (chest.IsPurchaseChest() || chest.IsPayoutChest());
+        return container && ZoneBlueprintPlanAnchor.TryGetAnchor(container, out _);
     }
 
     private static void ScrollToTop(InventoryGrid? grid)
@@ -75,6 +64,8 @@ internal static class ZoneBlueprintChestInventoryScroll
             if (__instance != null && container != null)
             {
                 __instance.m_firstContainerUpdate = true;
+                // The server plan may still be loading when this visit starts.
+                if (container.TryGetComponent(out ZoneBlueprintPlanAnchor anchor)) anchor.StartMaterialDisplay();
             }
 
             Request(container, __instance != null ? __instance.m_containerGrid : null);

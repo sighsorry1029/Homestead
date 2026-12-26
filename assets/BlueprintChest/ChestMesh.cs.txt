@@ -1,0 +1,236 @@
+using UnityEngine;
+using System.Collections.Generic;
+using static UnityEngine.Mathf;
+
+// Author in metres. The closed front is -Z and the root pivot remains on the ground.
+sealed class ChestMesh
+{
+    readonly List<Vector3> vertices = new();
+    readonly List<Vector2> uv = new();
+    readonly List<int> triangles = new();
+    readonly List<Color> tint = new();
+    static readonly Vector3 X=Vector3.right,Y=Vector3.up,Z=Vector3.forward;
+    const int Iron=4, Brass=5, Leather=6, Cloth=7, Plan=8, Banner=9, Vellum=10, Dark=11;
+
+    Mesh Bake(string name)
+    {
+        var mesh = new Mesh {name=name};
+        mesh.SetVertices(vertices); mesh.SetUVs(0,uv); mesh.SetColors(tint);
+        mesh.SetTriangles(triangles,0); mesh.RecalculateNormals(); mesh.RecalculateBounds();
+        return mesh;
+    }
+
+    void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Vector3 outward,int t,float shade=1,bool vertical=false)
+    {
+        int i=vertices.Count;
+        vertices.Add(a);vertices.Add(b);vertices.Add(c);vertices.Add(d);
+        bool flip=Vector3.Dot(Vector3.Cross(b-a,c-a),outward)<0;
+        int lo=flip?i+2:i+1, hi=flip?i+1:i+2;
+        triangles.Add(i);triangles.Add(lo);triangles.Add(hi);
+        triangles.Add(i);triangles.Add(flip?i+3:i+2);triangles.Add(flip?i+2:i+3);
+        float u=(t%4)*.25f+.006f,v=t/4*.25f+.006f;
+        float w=.238f,h=.238f;
+        if (t<=3 || t==Dark || t==13)
+        {
+            float length=(b-a).magnitude, width=(d-a).magnitude;
+            float band=(i*17%31)/31f;
+            h*=Clamp(width/Max(.01f,length),.21f,1f);
+            v+=(.238f-h)*band;
+        }
+        uv.Add(new Vector2(u,v));
+        uv.Add(vertical?new Vector2(u,v+h):new Vector2(u+w,v));
+        uv.Add(new Vector2(u+w,v+h));
+        uv.Add(vertical?new Vector2(u+w,v):new Vector2(u,v+h));
+        for(int j=0;j<4;j++)tint.Add(new Color(shade,shade,shade,t==Iron || t==Brass ? 1:0));
+    }
+
+    void Box(Vector3 center,Vector3 size,int tile,float shade=1,Quaternion q=default)
+    {
+        if(q.Equals(default(Quaternion)))q=Quaternion.identity;
+        Vector3 x=q*X*(size.x*.5f), y=q*Y*(size.y*.5f), z=q*Z*(size.z*.5f);
+        void Face(Vector3 normal, Vector3 u,Vector3 v)
+        {
+            var o=center+normal;
+            // Keep the ink masks off the back and narrow edges of each printed panel.
+            int faceTile = tile == Banner && normal != -z || tile == Plan && normal != y ? Cloth : tile;
+            bool turn = v.sqrMagnitude>u.sqrMagnitude && faceTile!=Plan && faceTile!=Banner;
+            Quad(o-u-v,o+u-v,o+u+v,o-u+v,normal,faceTile,shade,turn);
+        }
+        Face(-z,x,y);Face(z,x,y);Face(-x,z,y);Face(x,z,y);Face(y,x,z);Face(-y,x,z);
+    }
+
+    void Rod(Vector3 start,Vector3 end,float radius,int tile,int sides=8,float shade=1)
+    {
+        var axis=(end-start).normalized;
+        Vector3 a=Vector3.Cross(axis,Abs(axis.y)<.9f?Y:X).normalized*radius;
+        Vector3 b=Vector3.Cross(axis,a);
+        Vector3 At(int i) => a*Cos(i*2*PI/sides)+b*Sin(i*2*PI/sides);
+        for(int i=0;i<sides;i++)
+        {
+            var u=At(i); var v=At(i+1);
+            Quad(start+u,end+u,end+v,start+v,u+v,tile,shade);
+            foreach (bool back in new[]{false,true})
+            {
+                var p=back?end:start;
+                int n=vertices.Count;
+                vertices.Add(p); vertices.Add(p+u); vertices.Add(p+v);
+                triangles.Add(n);triangles.Add(back?n+1:n+2);triangles.Add(back?n+2:n+1);
+                for(int j=0;j<3;j++) {
+                    uv.Add(new Vector2((tile%4+.4f+j*.05f)*.25f,(tile/4+.4f)*.25f));
+                    tint.Add(new Color(shade*.91f,shade*.91f,shade*.91f,tile==Iron || tile==Brass?1:0));
+                }
+            }
+        }
+    }
+    void Roll(Vector3 a,Vector3 b,float r)
+    {
+        Rod(a,b,r,Vellum,10);
+        var d=(b-a).normalized;
+        for(int i=0;i<3;i++) {
+            float inset=.0015f*(i+1);
+            Rod(a-d*inset,b+d*inset,r*new[]{.78f,.62f,.38f}[i],i==1?Vellum:Dark,10,.84f);
+        }
+    }
+    public static Mesh Body()
+    {
+        var g = new ChestMesh();
+        g.Box(new Vector3(0,.13f,0),new Vector3(1.71f,.1f,1.03f),Dark);
+        for(int i=0;i<3;i++)
+        {
+            float y=.214f+i*.179f;
+            foreach(int side in new[]{-1,1})
+            {
+                g.Box(new Vector3(0,y,.474f*side),new Vector3(1.64f,.176f,.081f),new[]{1,0,2}[i],.88f);
+                g.Box(new Vector3(.824f*side,y,0),new Vector3(.09f,.176f,.92f),new[]{0,2,1}[i]);
+            }
+        }
+        foreach(int s in new[]{-1,1})
+        {
+            // Gable fillers and rails enclosing the sloped rim.
+            float x=s*.83f;
+            Vector3 p=new(x,.653f,-.49f), q=new(x,.653f,.49f);
+            foreach(float dx in new[]{-.041f,.041f})
+                g.Quad(p+dx*X,q+dx*X,q+dx*X+Y*.345f,p+dx*X+Y*.013f,dx*X,1);
+            g.Box(new Vector3(x,.82f,0),new Vector3(.094f,.045f,1.035f),0,1,Quaternion.Euler(-19,0,0));
+            foreach(int z in new[]{-1,1})
+            {
+                float height=z<0?.68f:.985f;
+                g.Box(new Vector3(x,height/2,z*.46f),new Vector3(.146f,height,.149f),s*z>0?0:2);
+                foreach(float y in new[]{.132f,height-.084f})
+                {
+                    g.Box(new Vector3(x,y,z*.46f),new Vector3(.178f,.129f,.176f),Iron);
+                    g.Box(new Vector3(x,y,z*.555f),new Vector3(.046f,.046f,.025f),Iron,1.85f);
+                    g.Box(new Vector3(.918f*s,y,.46f*z),new Vector3(.018f,.039f,.039f),Iron,1.68f);
+                }
+            }
+            g.Box(new Vector3(0,.113f,.47f*s),new Vector3(1.61f,.085f,.108f),Dark,1.18f);
+            g.Box(new Vector3(0,.65f,.47f*s),new Vector3(1.61f,.06f,.12f),0,.8f);
+        }
+        g.Box(new Vector3(0,.799f,.47f),new Vector3(1.61f,.303f,.083f),1);
+        g.Box(new Vector3(0,.958f,.47f),new Vector3(1.66f,.067f,.108f),0);
+        // A hanging indigo panel with a cut lower edge and a small brass-bound keeper.
+        g.Box(new Vector3(0,.393f,-.545f),new Vector3(.66f,.548f,.024f),Banner);
+        for(int i=0;i<15;i++){
+            float y=.01f+(i*7%11)*.005f;
+            g.Box(new Vector3(-.308f+i*.044f,.119f-y*.5f,-.545f),new Vector3(.0438f,y,.022f),Cloth,.79f);
+        }
+        g.Box(new Vector3(0,.623f,-.573f),new Vector3(.146f,.129f,.052f),Iron);
+        g.Box(new Vector3(0,.61f,-.606f),new Vector3(.09f,.028f,.032f),Brass,.86f);
+        foreach(int side in new[]{-1,1})
+            g.Box(new Vector3(.052f*side,.658f,-.601f),new Vector3(.015f,.015f,.013f),Iron,2);
+        // The iron channels follow the bevel of the rim. Keep the tube outside the runners.
+        foreach(int s in new[]{-1,1})
+        {
+            var slope=Quaternion.Euler(-19,0,0);
+            g.Box(new Vector3(.888f*s,.81f,0),new Vector3(.046f,.059f,1.056f),Iron,1,slope);
+            g.Box(new Vector3(.912f*s,.81f,0),new Vector3(.008f,.014f,1.024f),Brass,.82f,slope);
+            g.Box(new Vector3(.644f*s,.83f,.413f),new Vector3(.103f,.11f,.052f),Iron);
+            g.Rod(new Vector3(.573f*s,.83f,.405f),new Vector3(.70f*s,.83f,.405f),.033f,Brass);
+        }
+        g.Box(new Vector3(0,.606f,-.603f),new Vector3(.084f,.114f,.028f),Iron);
+        g.Box(new Vector3(0,.612f,-.624f),new Vector3(.06f,.034f,.019f),Brass);
+        Vector3 pocket=new(1.083f,.24f,.055f);
+        foreach(float y in new[]{.32f,.607f})
+            g.Box(new Vector3(.93f,y,.055f),new Vector3(.16f,.06f,.154f),Iron);
+        g.Rod(pocket,pocket+Y*.434f,.124f,Leather,8,.8f);
+        g.Rod(pocket+Y*.642f,pocket+Y*.687f,.129f,Leather);
+        g.Rod(pocket+Y*.43f,pocket+Y*.655f,.117f,Leather,8,.82f);
+        for(int i=0;i<3;i++)
+            foreach(int s in new[]{-1,1}) g.Rod(pocket+new Vector3(-.022f,.447f+i*.064f-s*.018f,-.117f),
+                pocket+new Vector3(.022f,.447f+i*.064f+s*.018f,-.117f),.006f,Vellum,5,.72f);
+        g.Roll(pocket+new Vector3(0,.67f,-.05f),pocket+new Vector3(-.006f,.854f,-.073f),.049f);
+        g.Roll(pocket+new Vector3(0,.67f,.055f),pocket+new Vector3(.038f,.938f,.092f),.057f);
+        return g.Bake("Pine and indigo");
+    }
+
+    public static Mesh Stays(float length)
+    {
+        var g=new ChestMesh();
+        foreach(int s in new[]{-1,1})
+        {
+            float x=.66f*s;
+            g.Box(new Vector3(x,0,-length/2),new Vector3(.035f,.047f,length),Iron,1.28f);
+            g.Box(new Vector3(x,0,-length*.5f),new Vector3(.037f,.013f,length*.78f),Brass);
+            foreach(float z in new[]{0f,-length})
+                g.Rod(new Vector3(x-.026f,0,z),new Vector3(x+.026f,0,z),.037f,Iron);
+        }
+        return g.Bake("Paired iron stays");
+    }
+
+    public static Mesh Lid(float runner,Vector3 socket)
+    {
+        var g=new ChestMesh();
+        g.Box(new Vector3(0,0,-.565f),new Vector3(1.828f,.082f,1.136f),1);
+        g.Box(new Vector3(0,.043f,-.56f),new Vector3(1.554f,.014f,.956f),Plan);
+        foreach(float z in new[]{-.046f,-1.095f})
+            g.Box(new Vector3(0,.03f,z),new Vector3(1.848f,.087f,.094f),0);
+        foreach(int s in new[]{-1,1})
+        {
+            // Underside braces are exposed while the inventory is open.
+            g.Box(new Vector3(s*.6f,-.058f,-.566f),new Vector3(.094f,.042f,.99f),2,.78f);
+            foreach(float at in new[]{-.15f,-.98f})
+                g.Box(new Vector3(s*.6f,-.087f,at),new Vector3(.038f,.019f,.038f),Iron);
+            g.Box(new Vector3(.88f*s,.033f,-.565f),new Vector3(.092f,.083f,1.16f),2);
+            g.Roll(new Vector3(.75f*s,.089f,-1.019f),new Vector3(.75f*s,.089f,-.115f),.053f);
+            // Strap the scrolls to the board and pin the two folding stays under it.
+            foreach(float z in new[]{-.854f,-.272f})
+                g.Rod(new Vector3(.75f*s,.089f,z-.02f),new Vector3(.75f*s,.089f,z+.02f),.061f,Leather,10);
+            g.Rod(new Vector3(.58f*s,socket.y,socket.z-runner),new Vector3(.696f*s,socket.y,socket.z-runner),.025f,Brass);
+            g.Rod(new Vector3(.849f*s,0,-runner),new Vector3(.945f*s,0,-runner),.048f,Iron,10);
+            g.Rod(new Vector3(.945f*s,0,-runner),new Vector3(.955f*s,0,-runner),.026f,Brass,8);
+            foreach(float z in new[]{-.046f,-1.095f})
+            {
+                g.Box(new Vector3(.84f*s,.08f,z),new Vector3(.124f,.023f,.094f),Iron);
+                g.Box(new Vector3(.84f*s,.098f,z),new Vector3(.036f,.019f,.037f),Iron,1.85f);
+            }
+        }
+        g.Box(new Vector3(0,.069f,-.985f),new Vector3(1.354f,.045f,.062f),2);
+        foreach(int s in new[]{-1,1})g.Box(new Vector3(.638f*s,.079f,-.985f),new Vector3(.06f,.038f,.076f),Iron);
+        g.Box(new Vector3(0,.032f,-1.106f),new Vector3(.164f,.101f,.087f),Iron);
+        g.Box(new Vector3(0,.036f,-1.155f),new Vector3(.041f,.034f,.019f),Brass);
+        Vector3 joint=new(.535f,.076f,-.59f);
+        foreach(float x in new[]{-.24f,.035f})
+        {
+            Vector3 point=joint+new Vector3(x,0,-.288f);
+            g.Rod(joint,point,.018f,Brass,6);
+            g.Rod(point,point+new Vector3(x*.15f,0,-.038f),.008f,Iron,5);
+            var loop=Vector3.Lerp(joint,point,.68f);
+            var turn=Quaternion.LookRotation(joint-point);
+            g.Box(loop+Y*.021f,new Vector3(.068f,.014f,.036f),Leather,1,turn);
+            foreach(float side in new[]{-.029f,.029f})
+                g.Box(loop+turn*(X*side),new Vector3(.012f,.055f,.036f),Leather,1,turn);
+        }
+        g.Rod(joint-Y*.018f,joint+Y*.023f,.051f,Brass);
+        g.Rod(joint+Y*.023f,joint+Y*.029f,.025f,Iron);
+        // Model coordinates above use the rear edge. Animate about the front runners.
+        for(int i=0;i<g.vertices.Count;i++)g.vertices[i]+=Z*runner;
+        return g.Bake("Sliding drafting board");
+    }
+
+    public static Mesh Snow()
+    {
+        var g=new ChestMesh();
+        g.Box(new Vector3(0,.102f,-.56f),new Vector3(1.85f,.072f,1.13f),12);
+        return g.Bake("Snow cap");
+    }
+}

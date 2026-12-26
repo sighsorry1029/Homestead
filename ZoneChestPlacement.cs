@@ -7,18 +7,6 @@ namespace Homestead;
 
 internal static class ZoneChestPlacement
 {
-    public static GameObject? GetCanonicalNetworkChestBasePrefab(string prefabName)
-    {
-        ZNetScene? scene = ZNetScene.instance;
-        if (scene == null)
-        {
-            return null;
-        }
-
-        GameObject? prefab = scene.GetPrefab(prefabName);
-        return IsExpectedNetworkChestPrefab(prefab, prefabName) ? prefab : null;
-    }
-
     public static GameObject? GetRegisteredNetworkPrefab(string prefabName, int prefabHash)
     {
         ZNetScene? scene = ZNetScene.instance;

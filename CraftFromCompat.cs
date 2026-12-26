@@ -26,11 +26,9 @@ internal static class CraftFromCompat
     }
 
     private static readonly Dictionary<Container, Pending> PendingRequests = new();
-    private static readonly HashSet<Container> ResumingOpen = new();
     private static RequestDeposit? _request;
     private static Func<Container, bool>? _blocked;
     private static Func<ItemDrop.ItemData, bool>? _plainItem;
-    private static Func<string, ZDO, ZNetPeer, ushort, byte[], bool>? _acceptHandoff;
     private static IDisposable? _policy;
     private static ManualLogSource? _logger;
     internal static bool IsInstalled { get; private set; }
@@ -60,8 +58,7 @@ internal static class CraftFromCompat
             // Install escrow exclusions even if another required operation fails
             // to bind. An incompatible integration must not expose its ledger.
             _policy = register("sighsorry.Homestead", new[] {
-                ZoneBlueprintPlanChestPrefab.PrefabName, ZoneBlueprintStoreChestPrefab.PricePrefabName,
-                ZoneBlueprintStoreChestPrefab.PurchasePrefabName, ZoneBlueprintStoreChestPrefab.PayoutPrefabName
+                ZoneBlueprintPlanChestPrefab.PrefabName
             }, (container, player) => IsAvailable && CanDeposit(container, player));
             if (request?.ReturnType != typeof(IDisposable)) throw new InvalidOperationException("material request contract is missing");
             MethodInfo? blocked = api.GetMethod("IsMaterialTargetBlocked", BindingFlags.Public | BindingFlags.Static,
@@ -70,10 +67,6 @@ internal static class CraftFromCompat
                 null, new[] { typeof(ItemDrop.ItemData) }, null);
             if (blocked?.ReturnType != typeof(bool) || plain?.ReturnType != typeof(bool))
                 throw new InvalidOperationException("material trust/item contract is missing");
-            MethodInfo? handoff = api.GetMethod("AcceptMaterialDestinationHandoff", BindingFlags.Public | BindingFlags.Static,
-                null, new[] { typeof(string), typeof(ZDO), typeof(ZNetPeer), typeof(ushort), typeof(byte[]) }, null);
-            if (handoff?.ReturnType != typeof(bool)) throw new InvalidOperationException("material handoff contract is missing");
-            _acceptHandoff = (Func<string, ZDO, ZNetPeer, ushort, byte[], bool>)handoff.CreateDelegate(typeof(Func<string, ZDO, ZNetPeer, ushort, byte[], bool>));
             _blocked = (Func<Container, bool>)blocked.CreateDelegate(typeof(Func<Container, bool>));
             _plainItem = (Func<ItemDrop.ItemData, bool>)plain.CreateDelegate(typeof(Func<ItemDrop.ItemData, bool>));
             _request = (RequestDeposit)request.CreateDelegate(typeof(RequestDeposit));
@@ -92,23 +85,19 @@ internal static class CraftFromCompat
     // Called on the owning peer: never read Player.m_localPlayer here.
     internal static bool CanDeposit(Container destination, long playerId)
     {
-        if (ZoneBlueprintPurchaseHandoff.IsFrozen(destination)) return false;
+        if (ZoneBlueprintConfirmation.IsSettling(destination)) return false;
         ZNetView? view = destination ? destination.GetComponent<ZNetView>() : null;
         ZDO? zdo = view && view.IsValid() ? view.GetZDO() : null;
         if (zdo == null || playerId == 0L) return false;
-        if (zdo.GetPrefab() == ZoneBlueprintPlanChestPrefab.PrefabHash)
-            return !zdo.GetBool("hs_plan_confirmed", false) && !string.IsNullOrWhiteSpace(zdo.GetString(ZoneBlueprintPlanAnchor.BlueprintNameKey, ""));
-        return zdo.GetPrefab() == ZoneBlueprintStoreChestPrefab.PurchasePrefabName.GetStableHashCode() &&
-            zdo.GetString(ZoneBlueprintStoreChest.ModeKey, "") == ZoneBlueprintStoreChest.ModePurchase &&
-            !zdo.GetBool(ZoneBlueprintStoreChest.ConfirmedKey, false) &&
-            zdo.GetLong(ZoneBlueprintStoreChest.BuyerPlayerIdKey, 0L) == playerId &&
-            !string.IsNullOrWhiteSpace(zdo.GetString(ZoneBlueprintStoreChest.ListingIdKey, ""));
+        return zdo.GetPrefab() == ZoneBlueprintPlanChestPrefab.PrefabHash &&
+            !zdo.GetBool("hs_plan_confirmed", false) &&
+            !string.IsNullOrWhiteSpace(zdo.GetString(ZoneBlueprintPlanAnchor.BlueprintNameKey, ""));
     }
 
     internal static bool IsBusy(Component? target)
     {
         Container? container = target ? target.GetComponent<Container>() : null;
-        return container != null && (PendingRequests.ContainsKey(container) || ZoneBlueprintPurchaseHandoff.IsFrozen(container));
+        return container != null && (PendingRequests.ContainsKey(container) || ZoneBlueprintConfirmation.IsSettling(container));
     }
 
     internal static bool IsBlocked(Component? target)
@@ -120,8 +109,6 @@ internal static class CraftFromCompat
     }
 
     internal static bool IsPlainItem(ItemDrop.ItemData item) => _plainItem?.Invoke(item) == true;
-    internal static bool AcceptHandoff(ZDO state, ZNetPeer peer, ushort generation, byte[] payload) =>
-        !IsInstalled || IsAvailable && _acceptHandoff?.Invoke("sighsorry.Homestead", state, peer, generation, payload) == true;
 
     internal static bool Begin(Component target, Player player, Func<List<ZoneBlueprintRequirement>> missing,
         Func<bool> validate, Func<KeyValuePair<string, int>[], bool> deposit, Action rollback,
@@ -163,16 +150,6 @@ internal static class CraftFromCompat
         }
     }
 
-    internal static bool IsResumingOpen(Container container) => ResumingOpen.Contains(container);
-
-    internal static void ResumeOpen(Container container, Player player, bool alt)
-    {
-        if (!container || !player || IsBusy(container) || IsBlocked(container)) return;
-        ResumingOpen.Add(container);
-        try { container.Interact(player, false, alt); }
-        finally { ResumingOpen.Remove(container); }
-    }
-
     internal static void Cancel(Component target)
     {
         Container? container = target ? target.GetComponent<Container>() : null;
@@ -191,7 +168,6 @@ internal static class CraftFromCompat
             pending.Handle?.Dispose();
         }
         PendingRequests.Clear();
-        ResumingOpen.Clear();
     }
 
     internal static void Shutdown()
@@ -202,7 +178,6 @@ internal static class CraftFromCompat
         _request = null;
         _blocked = null;
         _plainItem = null;
-        _acceptHandoff = null;
         IsInstalled = false;
     }
 }

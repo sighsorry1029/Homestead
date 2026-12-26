@@ -5,11 +5,23 @@ using UnityEngine;
 namespace Homestead;
 
 [HarmonyPatch(typeof(CraftingStation), nameof(CraftingStation.HaveBuildStationInRange))]
-internal static class ZoneBuildCameraCraftingStationHaveBuildStationInRangePatch
+internal static class ZoneBuildCameraStationRangePatch
 {
+    [ThreadStatic] private static bool _useExplicitPoint;
+
+    // Blueprint construction has a fixed origin. Scope the exception to the
+    // synchronous vanilla query, never to the lifetime of a build coroutine.
+    internal static bool CoversPoint(string stationName, Vector3 point)
+    {
+        bool previous = _useExplicitPoint;
+        _useExplicitPoint = true;
+        try { return CraftingStation.HaveBuildStationInRange(stationName, point); }
+        finally { _useExplicitPoint = previous; }
+    }
+
     private static void Prefix(ref Vector3 point)
     {
-        if (ZoneBuildCamera.TryGetBuildCameraOrigin(out Vector3 origin))
+        if (!_useExplicitPoint && ZoneBuildCamera.TryGetBuildCameraOrigin(out Vector3 origin))
         {
             point = origin;
         }

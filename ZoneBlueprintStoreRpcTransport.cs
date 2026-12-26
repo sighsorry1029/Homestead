@@ -1,32 +1,47 @@
 using System;
 using System.Collections.Generic;
 using BepInEx.Logging;
+using HarmonyLib;
 using UnityEngine;
 
 namespace Homestead;
 
+[HarmonyPatch]
 internal static class ZoneBlueprintStoreRpcTransport
 {
     private const string RequestRpcName = HomesteadPlugin.ModGUID + "_BlueprintStoreRequest";
     private const string ResponseRpcName = HomesteadPlugin.ModGUID + "_BlueprintStoreResponse";
-    private const int PendingPurchaseSaveLimit = 8;
-    private const float PurchaseSaveRetryIntervalSeconds = 5f;
-    private static readonly ZoneRpcRegistrar RpcRegistrar = new();
-    private static readonly Queue<PendingPurchaseSave> PendingPurchaseSaves = new();
+    private static readonly HashSet<ZNetPeer> Connections = [];
     private static ManualLogSource _logger = null!;
-    private static float _nextPurchaseSaveRetryAt;
+    private static float _nextPeerCheck;
 
     public static void Initialize(ManualLogSource logger)
     {
         _logger = logger;
     }
 
-    public static void RegisterRpcs()
+    // Bind requests to their real connection. In particular, an inventory transfer must
+    // never accept an actor ID or a reply address supplied by another routed client.
+    [HarmonyPatch(typeof(ZRoutedRpc), nameof(ZRoutedRpc.AddPeer)), HarmonyPostfix]
+    private static void RegisterPeer(ZNetPeer peer)
     {
-        RpcRegistrar.EnsureRegistered(routedRpc =>
+        if (!Connections.Add(peer)) return;
+        ZoneBlueprintPurchaseDelivery.Register(peer);
+        peer.m_rpc.Register<ZPackage>(RequestRpcName, (_, packet) =>
         {
-            routedRpc.Register<ZPackage>(RequestRpcName, RPC_HandleRequest);
-            routedRpc.Register<ZPackage>(ResponseRpcName, RPC_HandleResponse);
+            if (!ZNet.instance || !ZNet.instance.IsServer() || !peer.IsReady() || ZNet.instance.GetPeer(peer.m_uid) != peer) return;
+            ZDOID character = peer.m_characterID;
+            ZoneBlueprintRpcTransport.HandleServerRequest<ZoneBlueprintStoreRpcEnvelope>(
+                peer.m_uid, packet, _logger, "Blueprint store RPC", CreateError,
+                (request, sender) => ZNet.instance && ZNet.instance.GetPeer(sender) == peer &&
+                    peer.IsReady() && character == peer.m_characterID
+                    ? ExecuteRequest(request, null, sender) : CreateError(HomesteadLocalization.Text("hs_common_player_not_ready")),
+                (sender, result) => { if (ZNet.instance && ZNet.instance.GetPeer(sender) == peer) SendResponse(sender, result); });
+        });
+        peer.m_rpc.Register<ZPackage>(ResponseRpcName, (_, packet) =>
+        {
+            if (ZNet.instance && !ZNet.instance.IsServer() && peer.IsReady() && ZNet.instance.GetServerPeer() == peer)
+                ZoneBlueprintRpcTransport.HandleClientResponse<ZoneBlueprintStoreRpcEnvelope>(peer.m_uid, packet, _logger, "blueprint store", HandleResponse);
         });
     }
 
@@ -56,71 +71,44 @@ internal static class ZoneBlueprintStoreRpcTransport
             return;
         }
 
-        RegisterRpcs();
-        ZoneBlueprintRpcTransport.SendToServer(RequestRpcName, envelope);
+        var server = ZNet.instance.GetServerPeer();
+        if (server != null && server.IsReady())
+            server.m_rpc.Invoke(RequestRpcName, ZoneBlueprintRpcTransport.WritePackage(envelope));
     }
 
-    private static void RPC_HandleRequest(long sender, ZPackage package)
+    [HarmonyPatch(typeof(ZRoutedRpc), nameof(ZRoutedRpc.RemovePeer)), HarmonyPrefix]
+    private static void Disconnect(ZNetPeer peer)
     {
-        ZoneBlueprintRpcTransport.HandleServerRequest(
-            sender,
-            package,
-            _logger,
-            "Blueprint store RPC",
-            CreateError,
-            (request, peer) => ExecuteRequest(request, player: null, sender: peer),
-            SendResponse);
-    }
-
-    private static void RPC_HandleResponse(long sender, ZPackage package)
-    {
-        ZoneBlueprintRpcTransport.HandleClientResponse<ZoneBlueprintStoreRpcEnvelope>(sender, package, _logger, "blueprint store", HandleResponse);
+        Connections.Remove(peer);
+        ZoneBlueprintPurchaseDelivery.Disconnect(peer);
     }
 
     internal static void Update()
     {
-        if (PendingPurchaseSaves.Count == 0 || Time.unscaledTime < _nextPurchaseSaveRetryAt)
+        // Reattach after a world reset or a peer added before initialization.
+        if (!ZNet.instance || Time.unscaledTime < _nextPeerCheck || ZNet.instance.GetWorld() == null) return;
+        _nextPeerCheck = Time.unscaledTime + 2f;
+        foreach (var peer in ZNet.instance.GetPeers()) RegisterPeer(peer);
+        Connections.RemoveWhere(peer =>
         {
-            return;
-        }
-
-        _nextPurchaseSaveRetryAt = Time.unscaledTime + PurchaseSaveRetryIntervalSeconds;
-        int pendingCount = PendingPurchaseSaves.Count;
-        for (int i = 0; i < pendingCount; i++)
-        {
-            PendingPurchaseSave pending = PendingPurchaseSaves.Dequeue();
-            if (TrySavePurchasedBlueprint(pending.Payload, pending.Blueprint, out Exception? error))
-            {
-                continue;
-            }
-
-            pending.Attempts++;
-            PendingPurchaseSaves.Enqueue(pending);
-            if (pending.Attempts == 2 || pending.Attempts % 6 == 0)
-            {
-                _logger.LogWarning(
-                    $"Retry {pending.Attempts} failed while saving purchased blueprint " +
-                    $"'{pending.Payload.Name}': {error}");
-            }
-        }
+            if (peer.m_rpc.IsConnected()) return false;
+            ZoneBlueprintPurchaseDelivery.Disconnect(peer);
+            return true;
+        });
+        if (!ZNet.instance.IsServer()) ZoneBlueprintPurchaseDelivery.CheckServer();
     }
 
     internal static void ResetForWorldSession()
     {
-        if (PendingPurchaseSaves.Count > 0)
-        {
-            _logger.LogError(
-                $"Discarding {PendingPurchaseSaves.Count} unsaved purchased blueprint payload(s) " +
-                "because the world session ended.");
-        }
-
-        PendingPurchaseSaves.Clear();
-        _nextPurchaseSaveRetryAt = 0f;
+        _nextPeerCheck = 0f;
+        Connections.Clear();
+        ZoneBlueprintPurchaseDelivery.ResetPeers();
     }
 
     internal static void SendResponse(long target, ZoneBlueprintStoreRpcEnvelope response)
     {
-        ZoneBlueprintRpcTransport.SendResponse(target, ResponseRpcName, response);
+        var peer = ZNet.instance.GetPeer(target);
+        if (peer != null && peer.IsReady()) peer.m_rpc.Invoke(ResponseRpcName, ZoneBlueprintRpcTransport.WritePackage(response));
     }
 
     internal static void HandleResponse(ZoneBlueprintStoreRpcEnvelope response)
@@ -146,15 +134,6 @@ internal static class ZoneBlueprintStoreRpcTransport
             case ZoneBlueprintStoreRpcType.Preview:
                 HandlePreviewResponse(response);
                 return;
-            case ZoneBlueprintStoreRpcType.PurchaseComplete:
-                HandlePurchaseCompleteResponse(response);
-                return;
-            case ZoneBlueprintStoreRpcType.PreviewRestore:
-                ZoneBlueprintStoreChest.HandlePreviewRestoreResponse(ReadPayload<ZoneBlueprintStorePreviewRestoreResponse>(response));
-                return;
-            case ZoneBlueprintStoreRpcType.ConfirmListing:
-                HandleConfirmListingResponse(response);
-                return;
             case ZoneBlueprintStoreRpcType.Delist:
                 HandleListingPatchStatusResponse(response, refreshOffers: false);
                 return;
@@ -170,14 +149,11 @@ internal static class ZoneBlueprintStoreRpcTransport
             case ZoneBlueprintStoreRpcType.ListOffers:
                 ZoneBlueprintStoreOffersUi.SetOffers(ReadPayload<ZoneBlueprintStoreListOffersResponse>(response));
                 return;
-            case ZoneBlueprintStoreRpcType.PriceChest:
-                HandlePriceChestResponse(response);
-                return;
-            case ZoneBlueprintStoreRpcType.Buy:
-                HandleBuyResponse(response);
-                return;
-            case ZoneBlueprintStoreRpcType.WithdrawComplete:
-                HandleWithdrawCompleteResponse(response);
+            case ZoneBlueprintStoreRpcType.Publish:
+                ZoneBlueprintStorePriceInputUi.Published(ReadPayload<ZoneBlueprintStoreStatusResponse>(response));
+                break;
+            case ZoneBlueprintStoreRpcType.Trade:
+                ZoneBlueprintStoreTrade.Receive(ReadPayload<StoreTradeReply>(response));
                 return;
         }
 
@@ -212,48 +188,32 @@ internal static class ZoneBlueprintStoreRpcTransport
             return;
         }
 
-        if (payload.Success)
+        string reason = payload.Message;
+        if (payload.Success && ZoneBlueprintNetworkPayload.TryDeserializeBlueprintPayload(payload.BlueprintPayload,
+                payload.BlueprintEncoding, out ZoneBlueprintFile blueprint, out reason))
         {
-            if (ZoneBlueprintNetworkPayload.TryDeserializeBlueprintPayload(payload.BlueprintPayload, payload.BlueprintEncoding, out ZoneBlueprintFile blueprint, out string reason))
-            {
-                ZoneBlueprintStorePreviewTool.Activate(payload.ListingId, payload.OfferId, payload.Name, blueprint, allowPurchase: true);
-            }
-            else
-            {
-                ZoneBlueprintStoreVisuals.Message(reason, MessageHud.MessageType.Center);
-            }
-
+            ZoneBlueprintStorePreviewTool.Activate(payload.Name, blueprint);
             return;
         }
 
-        ShowStatusMessage(payload.Message, success: false);
-    }
-
-    private static void HandlePurchaseCompleteResponse(ZoneBlueprintStoreRpcEnvelope response)
-    {
-        ZoneBlueprintStorePurchaseCompleteResponse payload = ReadPayload<ZoneBlueprintStorePurchaseCompleteResponse>(response);
-        HandlePurchasedBlueprint(payload);
+        ZoneBlueprintStoreTradeUi.ReturnFromPreview();
+        ZoneBlueprintStoreTradeUi.Status(reason);
     }
 
     internal static void HandlePurchasedBlueprint(ZoneBlueprintStorePurchaseCompleteResponse payload)
     {
-        bool recoverable = !string.IsNullOrEmpty(payload.ReceiptId);
-        if (recoverable && (!Guid.TryParseExact(payload.ReceiptId, "N", out _) || !ZoneBlueprintPurchaseDelivery.ForCurrentPlayer(payload))) return;
+        if (!Guid.TryParseExact(payload.ReceiptId, "N", out _) || !ZoneBlueprintPurchaseDelivery.ForCurrentPlayer(payload)) return;
         if (payload.Success)
         {
             if (ZoneBlueprintNetworkPayload.TryDeserializeBlueprintPayload(payload.BlueprintPayload, payload.BlueprintEncoding, out ZoneBlueprintFile blueprint, out string reason))
             {
                 if (!TrySavePurchasedBlueprint(payload, blueprint, out Exception? error))
                 {
-                    if (recoverable)
-                    {
-                        ZoneBlueprintPurchaseDelivery.ScheduleRetry(payload.ReceiptId);
-                        _logger.LogWarning($"Purchased blueprint '{payload.Name}' awaits local save: {error?.Message}");
-                        ZoneBlueprintStoreVisuals.Message(HomesteadLocalization.Text("hs_store_purchase_save_pending"), MessageHud.MessageType.Center);
-                    }
-                    else QueuePurchaseSaveRetry(payload, blueprint, error);
+                    ZoneBlueprintPurchaseDelivery.ScheduleRetry(payload.ReceiptId);
+                    _logger.LogWarning($"Purchased blueprint '{payload.Name}' awaits local save: {error?.Message}");
+                    ZoneBlueprintStoreVisuals.Message(HomesteadLocalization.Text("hs_store_purchase_save_pending"), MessageHud.MessageType.Center);
                 }
-                else if (recoverable) ZoneBlueprintPurchaseDelivery.Saved(payload);
+                else ZoneBlueprintPurchaseDelivery.Saved(payload);
             }
             else
             {
@@ -288,11 +248,10 @@ internal static class ZoneBlueprintStoreRpcTransport
         }
 
         error = null;
+        ZoneBlueprintStoreVisuals.PlayTradeSound();
         try
         {
             ZoneBlueprintSaveTool.QueueMenuRefresh(blueprint.Name);
-            ZoneBlueprintStorePreviewTool.RemovePurchasePreview(payload.ListingId, payload.OfferId);
-            ZoneBlueprintStoreVisuals.PlayCompletionVfxAtPlayer();
             ZoneBlueprintStoreVisuals.Message(
                 HomesteadLocalization.Format("hs_store_purchase_saved_to_path", payload.Message, path),
                 MessageHud.MessageType.TopLeft);
@@ -303,44 +262,6 @@ internal static class ZoneBlueprintStoreRpcTransport
         }
 
         return true;
-    }
-
-    private static void QueuePurchaseSaveRetry(
-        ZoneBlueprintStorePurchaseCompleteResponse payload,
-        ZoneBlueprintFile blueprint,
-        Exception? error)
-    {
-        _logger.LogWarning($"Failed to save purchased blueprint '{payload.Name}'; queued for retry: {error}");
-        if (PendingPurchaseSaves.Count >= PendingPurchaseSaveLimit)
-        {
-            _logger.LogError(
-                $"Purchased blueprint '{payload.Name}' could not be queued because the " +
-                $"{PendingPurchaseSaveLimit}-entry retry queue is full.");
-            ZoneBlueprintStoreVisuals.Message(
-                HomesteadLocalization.Text("hs_store_purchase_save_queue_full"),
-                MessageHud.MessageType.Center);
-            return;
-        }
-
-        PendingPurchaseSaves.Enqueue(new PendingPurchaseSave(payload, blueprint));
-        _nextPurchaseSaveRetryAt = Time.unscaledTime + PurchaseSaveRetryIntervalSeconds;
-        ZoneBlueprintStoreVisuals.Message(
-            HomesteadLocalization.Text("hs_store_purchase_save_retrying"),
-            MessageHud.MessageType.Center);
-    }
-
-    private static void HandleConfirmListingResponse(ZoneBlueprintStoreRpcEnvelope response)
-    {
-        ZoneBlueprintStoreConfirmListingResponse payload = ReadPayload<ZoneBlueprintStoreConfirmListingResponse>(response);
-        if (payload.Success)
-        {
-            ZoneBlueprintStorePreviewTool.RemoveListingPreview(payload.ListingId);
-            ZoneBlueprintStoreVisuals.PlayCompletionVfxAtPlayer();
-            ShowStatusMessage(payload.Message, success: true);
-            return;
-        }
-
-        ShowStatusMessage(payload.Message, success: false);
     }
 
     private static void HandleListingPatchStatusResponse(ZoneBlueprintStoreRpcEnvelope response, bool refreshOffers)
@@ -361,49 +282,6 @@ internal static class ZoneBlueprintStoreRpcTransport
         {
             ZoneBlueprintStore.ScheduleListingRefresh();
         }
-    }
-
-    private static void HandlePriceChestResponse(ZoneBlueprintStoreRpcEnvelope response)
-    {
-        ZoneBlueprintStorePriceChestResponse payload = ReadPayload<ZoneBlueprintStorePriceChestResponse>(response);
-        if (payload.Success)
-        {
-            ZoneBlueprintStorePreviewTool.ConfirmPendingListingPreview(payload.Name, payload.ListingId);
-            ZoneBlueprintStoreVisuals.TryPlayStoreChestPlaceVfx(payload.Chest, ZoneBlueprintStoreChest.ModePrice);
-        }
-        else
-        {
-            ZoneBlueprintStorePreviewTool.CancelPendingPlacement(response.Type, payload.ListingId, payload.Name);
-        }
-
-        ShowStatusMessage(payload.Message, payload.Success);
-    }
-
-    private static void HandleBuyResponse(ZoneBlueprintStoreRpcEnvelope response)
-    {
-        ZoneBlueprintStoreBuyResponse payload = ReadPayload<ZoneBlueprintStoreBuyResponse>(response);
-        if (payload.Success)
-        {
-            ZoneBlueprintStoreVisuals.TryPlayStoreChestPlaceVfx(payload.Chest, ZoneBlueprintStoreChest.ModePurchase);
-        }
-        else
-        {
-            ZoneBlueprintStorePreviewTool.CancelPendingPlacement(response.Type, payload.ListingId, payload.Name);
-        }
-
-        ShowStatusMessage(payload.Message, payload.Success);
-    }
-
-    private static void HandleWithdrawCompleteResponse(ZoneBlueprintStoreRpcEnvelope response)
-    {
-        ZoneBlueprintStoreWithdrawResponse payload = ReadPayload<ZoneBlueprintStoreWithdrawResponse>(response);
-        if (payload.Success)
-        {
-            ZoneBlueprintStoreUi.SetWithdrawableBalance(false);
-            ZoneBlueprintStoreVisuals.TryPlayStoreChestPlaceVfx(payload.Chests, ZoneBlueprintStoreChest.ModePayout);
-        }
-
-        ShowStatusMessage(payload.Message, payload.Success);
     }
 
     private static void HandleStatusResponse(ZoneBlueprintStoreRpcEnvelope response)
@@ -438,13 +316,9 @@ internal static class ZoneBlueprintStoreRpcTransport
         return envelope.Type switch
         {
             ZoneBlueprintStoreRpcType.List => ZoneBlueprintStoreListAction.Execute(ReadPayload<ZoneBlueprintStoreListRequest>(envelope), player, sender),
-            ZoneBlueprintStoreRpcType.PriceChest => ZoneBlueprintStoreListingAction.ExecutePriceChest(ReadPayload<ZoneBlueprintStorePriceChestRequest>(envelope), player, sender),
-            ZoneBlueprintStoreRpcType.Publish => ZoneBlueprintStoreListingAction.ExecutePublish(ReadPayload<ZoneBlueprintStorePublishRequest>(envelope), player, sender),
+            ZoneBlueprintStoreRpcType.Publish => Publish(ReadPayload<ZoneBlueprintStorePublishRequest>(envelope), player, sender),
+            ZoneBlueprintStoreRpcType.Trade => ZoneBlueprintStoreTrade.Execute(ReadPayload<StoreTradeRequest>(envelope), player, sender),
             ZoneBlueprintStoreRpcType.Preview => ZoneBlueprintStorePreviewAction.ExecutePreview(ReadPayload<ZoneBlueprintStorePreviewRequest>(envelope)),
-            ZoneBlueprintStoreRpcType.PreviewRestore => ZoneBlueprintStorePreviewAction.ExecutePreviewRestore(ReadPayload<ZoneBlueprintStorePreviewRestoreRequest>(envelope), player, sender),
-            ZoneBlueprintStoreRpcType.Buy => ZoneBlueprintStorePurchaseAction.ExecuteBuy(ReadPayload<ZoneBlueprintStoreBuyRequest>(envelope), player, sender),
-            ZoneBlueprintStoreRpcType.ConfirmPurchase => ZoneBlueprintStorePurchaseAction.ExecuteConfirmResponse(ReadPayload<ZoneBlueprintStoreConfirmPurchaseRequest>(envelope), player, sender),
-            ZoneBlueprintStoreRpcType.ConfirmListing => ZoneBlueprintStoreListingAction.ExecuteConfirmListingResponse(ReadPayload<ZoneBlueprintStoreConfirmListingRequest>(envelope), player, sender),
             ZoneBlueprintStoreRpcType.Delist => ZoneBlueprintStoreListingAction.ExecuteDelist(ReadPayload<ZoneBlueprintStoreDelistRequest>(envelope), player, sender),
             ZoneBlueprintStoreRpcType.EditPrice => ZoneBlueprintStoreListingAction.ExecuteEditPrice(ReadPayload<ZoneBlueprintStoreEditPriceRequest>(envelope), player, sender),
             ZoneBlueprintStoreRpcType.CreateOffer => ZoneBlueprintStoreOfferAction.ExecuteCreate(ReadPayload<ZoneBlueprintStoreCreateOfferRequest>(envelope), player, sender),
@@ -455,9 +329,15 @@ internal static class ZoneBlueprintStoreRpcTransport
             ZoneBlueprintStoreRpcType.RecentNotifications => ZoneBlueprintStoreNotificationAction.ExecuteRecent(ReadPayload<ZoneBlueprintStoreRecentNotificationsRequest>(envelope), player, sender),
             ZoneBlueprintStoreRpcType.ReadNotifications => ZoneBlueprintStoreNotificationAction.ExecuteRead(ReadPayload<ZoneBlueprintStoreReadNotificationsRequest>(envelope), player, sender),
             ZoneBlueprintStoreRpcType.SyncHidden => ZoneBlueprintStoreListAction.ExecuteHiddenState(ReadPayload<ZoneBlueprintStoreSyncHiddenRequest>(envelope), player, sender),
-            ZoneBlueprintStoreRpcType.Withdraw => ZoneBlueprintStoreWithdrawAction.Execute(ReadPayload<ZoneBlueprintStoreWithdrawRequest>(envelope), player, sender),
             _ => ZoneBlueprintStoreDtos.Fail(envelope.Type, $"Unknown blueprint store action '{envelope.Type}'.")
         };
+    }
+
+    private static ZoneBlueprintStoreRpcEnvelope Publish(ZoneBlueprintStorePublishRequest request, Player? player, long sender)
+    {
+        var result = ReadPayload<ZoneBlueprintStoreStatusResponse>(ZoneBlueprintStoreListingAction.ExecutePublish(request, player, sender));
+        result.RequestId = request.RequestId;
+        return CreateEnvelope(ZoneBlueprintStoreRpcType.Publish, result);
     }
 
     private static ZoneBlueprintStoreRpcEnvelope CreateError(string message)
@@ -467,20 +347,5 @@ internal static class ZoneBlueprintStoreRpcTransport
             Success = false,
             Message = message
         });
-    }
-
-    private sealed class PendingPurchaseSave
-    {
-        public PendingPurchaseSave(
-            ZoneBlueprintStorePurchaseCompleteResponse payload,
-            ZoneBlueprintFile blueprint)
-        {
-            Payload = payload;
-            Blueprint = blueprint;
-        }
-
-        public ZoneBlueprintStorePurchaseCompleteResponse Payload { get; }
-        public ZoneBlueprintFile Blueprint { get; }
-        public int Attempts { get; set; } = 1;
     }
 }

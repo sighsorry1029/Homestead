@@ -39,6 +39,7 @@ internal static class ZoneBlueprintPlanRpc
     public static void Update()
     {
         ZoneBlueprintConfirmation.Update();
+        ZoneBlueprintPlanAnchor.ProcessStationPlacements();
         RegisterRpcs();
         ExpirePreviewRequests();
     }
@@ -46,6 +47,7 @@ internal static class ZoneBlueprintPlanRpc
     public static void ResetForWorldSession()
     {
         ZoneBlueprintConfirmation.Reset();
+        ZoneBlueprintPlanAnchor.ClearStationPlacements();
         PreviewCache.Clear();
         PendingPreviewRequests.Clear();
     }
@@ -65,17 +67,17 @@ internal static class ZoneBlueprintPlanRpc
             return;
         }
 
+        var request = new ZoneBlueprintPlanPlaceRequest
+        {
+            Name = name,
+            BlueprintPayload = blueprintPayload,
+            Anchor = ZoneTransformPayload.From(anchor, anchorRotation),
+            Chest = ZoneTransformPayload.From(chestPosition, chestRotation)
+        };
         if (ZNet.instance.IsServer())
         {
             ZoneBlueprintPlanRpcEnvelope response = ExecutePlace(
-                new ZoneBlueprintPlanPlaceRequest
-                {
-                    Name = name,
-                    BlueprintEncoding = ZoneBlueprintNetworkPayload.GzipEncoding,
-                    BlueprintPayload = blueprintPayload,
-                    Anchor = ZoneTransformPayload.From(anchor, anchorRotation),
-                    Chest = ZoneTransformPayload.From(chestPosition, chestRotation)
-                },
+                request,
                 sender: 0L,
                 playerId: Player.m_localPlayer != null ? Player.m_localPlayer.GetPlayerID() : 0L,
                 ownerPlatformId: Player.m_localPlayer != null ? HomesteadPlayerIdentity.ResolveLocalPlatformId(Player.m_localPlayer.GetPlayerID()) : "");
@@ -83,14 +85,7 @@ internal static class ZoneBlueprintPlanRpc
             return;
         }
 
-        SendRequest(ZoneBlueprintPlanRpcType.Place, new ZoneBlueprintPlanPlaceRequest
-        {
-            Name = name,
-            BlueprintEncoding = ZoneBlueprintNetworkPayload.GzipEncoding,
-            BlueprintPayload = blueprintPayload,
-            Anchor = ZoneTransformPayload.From(anchor, anchorRotation),
-            Chest = ZoneTransformPayload.From(chestPosition, chestRotation)
-        });
+        SendRequest(ZoneBlueprintPlanRpcType.Place, request);
     }
 
     public static void RequestPreview(string name, bool refreshCached = false)
@@ -377,7 +372,8 @@ internal static class ZoneBlueprintPlanRpc
             ownerPlatformId = string.IsNullOrWhiteSpace(ownerPlatformId)
                 ? HomesteadPlayerIdentity.ResolvePlatformId(null, sender, playerId)
                 : ownerPlatformId;
-            HomesteadCommandResult place = ZoneBlueprintPlanChestPrefab.PlacePlanChest(savedName, playerId, ownerPlatformId, anchor, anchorRotation, chestPosition, chestRotation, sender);
+            HomesteadCommandResult place = ZoneBlueprintPlanChestPrefab.PlacePlanChest(savedName, playerId, ownerPlatformId,
+                anchor, anchorRotation, chestPosition, chestRotation, sender);
             return CreateEnvelope(ZoneBlueprintPlanRpcType.Place, new ZoneBlueprintPlanPlaceResponse
             {
                 Success = place.Success,

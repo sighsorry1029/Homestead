@@ -299,7 +299,12 @@ internal sealed class ZoneAreaToolStatusHud : MonoBehaviour
                 }
             }
             Piece selected = player.GetBuildTool().GetSelectedPiece();
-            if (!ZInput.IsGamepadActive() && selected && !player.InRepairMode() &&
+            if (ZoneBlueprintSaveTool.HasSelection && !ZInput.IsGamepadActive())
+            {
+                showOffset = PlacementControlConfig.PlacementAdjustEnabled;
+                placement = HomesteadLocalization.Text("hs_blueprint_open_save");
+            }
+            else if (!ZInput.IsGamepadActive() && selected && !player.InRepairMode() &&
                 !ZoneBlueprintSaveToolMenu.IsStoreToolSelected(player) && !ZoneBlueprintSnapPointTool.IsActive &&
                 selected.GetComponent<ZoneBlueprintSaveToolMarker>() is not { Kind: ZoneBlueprintToolKind.DataFolder })
             {

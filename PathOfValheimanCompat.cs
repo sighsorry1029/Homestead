@@ -171,10 +171,7 @@ internal static class PathOfValheimanCompat
         ZNetView view = __0.GetComponent<ZNetView>();
         ZDO? zdo = view ? view.GetZDO() : null;
         int prefab = zdo?.GetPrefab() ?? 0;
-        if (prefab != ZoneBlueprintPlanChestPrefab.PrefabName.GetStableHashCode() &&
-            prefab != ZoneBlueprintStoreChestPrefab.PricePrefabName.GetStableHashCode() &&
-            prefab != ZoneBlueprintStoreChestPrefab.PurchasePrefabName.GetStableHashCode() &&
-            prefab != ZoneBlueprintStoreChestPrefab.PayoutPrefabName.GetStableHashCode()) return true;
+        if (prefab != ZoneBlueprintPlanChestPrefab.PrefabHash) return true;
         __result = "Homestead blueprint container";
         return false;
     }

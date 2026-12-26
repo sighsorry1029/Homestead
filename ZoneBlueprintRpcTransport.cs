@@ -114,7 +114,7 @@ internal static class ZoneBlueprintRpcTransport
         return ZoneBlueprintNetworkPayload.ReadPayload<TPayload, TEnvelope>(envelope);
     }
 
-    private static ZPackage WritePackage<TEnvelope>(TEnvelope envelope)
+    internal static ZPackage WritePackage<TEnvelope>(TEnvelope envelope)
         where TEnvelope : IZoneBlueprintRpcEnvelope
     {
         ZPackage package = new();

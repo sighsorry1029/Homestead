@@ -332,33 +332,6 @@ internal static class ZoneMaterialEscrow
             .ToList();
     }
 
-    public static List<ZoneBlueprintStorePriceItem> ReadPriceItems(Inventory? inventory, int maxTypes = int.MaxValue)
-    {
-        if (inventory == null)
-        {
-            return [];
-        }
-
-        List<ZoneBlueprintRequirement> items = [];
-        foreach (ItemDrop.ItemData item in inventory.GetAllItems())
-        {
-            if (item.m_stack <= 0 || item.m_shared.m_questItem || item.m_dropPrefab == null)
-            {
-                continue;
-            }
-
-            items.Add(new ZoneBlueprintRequirement
-            {
-                ItemName = item.m_shared.m_name,
-                PrefabName = Utils.GetPrefabName(item.m_dropPrefab),
-                DisplayName = item.m_shared.m_name,
-                Amount = item.m_stack
-            });
-        }
-
-        return ToPriceItems(items, maxTypes);
-    }
-
     public static int GetInventorySignatureHash(Inventory? inventory)
     {
         if (inventory == null)
@@ -384,64 +357,6 @@ internal static class ZoneMaterialEscrow
         }
     }
 
-    public static void DrawRequirementOverlay(InventoryGrid grid, IReadOnlyList<ZoneBlueprintRequirement> missing, string tooltipToken)
-    {
-        if (grid == null || missing.Count == 0)
-        {
-            return;
-        }
-
-        int index = 0;
-        foreach (InventoryElement element in HomesteadGameAccess.InventoryElements(grid))
-        {
-            if (index >= missing.Count)
-            {
-                break;
-            }
-
-            if (element.m_used)
-            {
-                continue;
-            }
-
-            ZoneBlueprintRequirement requirement = missing[index++];
-            Sprite? icon = GetRequirementIcon(requirement);
-            element.m_used = true;
-            element.m_icon.enabled = icon != null;
-            element.m_icon.sprite = icon;
-            element.m_icon.color = new Color(1f, 1f, 1f, 0.45f);
-            element.m_amount.enabled = true;
-            element.m_amount.text = requirement.Amount.ToString();
-            element.m_quality.enabled = false;
-            element.m_equiped.enabled = false;
-            element.m_queued.enabled = false;
-            element.m_noteleport.enabled = false;
-            element.m_food.enabled = false;
-            element.m_durability.gameObject.SetActive(false);
-            element.m_tooltip.m_topic = Localization.instance.Localize(requirement.DisplayName);
-            element.m_tooltip.m_text = HomesteadLocalization.Format(tooltipToken, requirement.Amount);
-        }
-    }
-
-    private static Sprite? GetRequirementIcon(ZoneBlueprintRequirement requirement)
-    {
-        GameObject? prefab = FindPrefab(requirement.PrefabName);
-        ItemDrop? drop = prefab != null ? prefab.GetComponent<ItemDrop>() : null;
-        return drop != null ? drop.m_itemData.GetIcon() : null;
-    }
-
-    private static GameObject? FindPrefab(string prefabName)
-    {
-        if (string.IsNullOrWhiteSpace(prefabName))
-        {
-            return null;
-        }
-
-        return ObjectDB.instance?.GetItemPrefab(prefabName) ??
-               ZNetScene.instance?.GetPrefab(prefabName) ??
-               HomesteadPrefabs.Instance.GetPrefab(prefabName);
-    }
-
     public static int TakeAllowedAmount(Inventory sourceInventory, ItemDrop.ItemData item, int requestedAmount, int remaining)
     {
         if (sourceInventory == null || item == null || requestedAmount <= 0 || remaining <= 0)
@@ -456,105 +371,6 @@ internal static class ZoneMaterialEscrow
         }
 
         return take;
-    }
-
-    public static bool TrySplitIntoStacks(IEnumerable<ZoneBlueprintStorePriceItem> payoutItems, out List<ZoneBlueprintStorePriceItem> stacks, out string reason)
-    {
-        stacks = [];
-        reason = "";
-        foreach (ZoneBlueprintStorePriceItem item in ToPriceItems(ToRequirements(payoutItems)))
-        {
-            GameObject? prefab = ZoneBlueprintStoreVisuals.FindItemPrefab(item.PrefabName);
-            ItemDrop? itemDrop = prefab ? prefab.GetComponent<ItemDrop>() : null;
-            if (itemDrop == null)
-            {
-                reason = $"Missing payout item prefab '{item.PrefabName}'.";
-                return false;
-            }
-
-            int maxStack = Mathf.Max(1, itemDrop.m_itemData.m_shared.m_maxStackSize);
-            int remaining = item.Amount;
-            while (remaining > 0)
-            {
-                int stack = Mathf.Min(remaining, maxStack);
-                stacks.Add(new ZoneBlueprintStorePriceItem
-                {
-                    ItemName = item.ItemName,
-                    PrefabName = item.PrefabName,
-                    DisplayName = item.DisplayName,
-                    Amount = stack
-                });
-                remaining -= stack;
-            }
-        }
-
-        if (stacks.Count == 0)
-        {
-            reason = "No blueprint store payout materials found.";
-            return false;
-        }
-
-        return true;
-    }
-
-    public static bool TryFillInventory(Inventory? inventory, IEnumerable<ZoneBlueprintStorePriceItem> stacks)
-    {
-        if (inventory == null)
-        {
-            return false;
-        }
-
-        foreach (ZoneBlueprintStorePriceItem stack in stacks)
-        {
-            GameObject? prefab = ZoneBlueprintStoreVisuals.FindItemPrefab(stack.PrefabName);
-            ItemDrop? itemDrop = prefab ? prefab.GetComponent<ItemDrop>() : null;
-            if (itemDrop == null || stack.Amount <= 0)
-            {
-                return false;
-            }
-
-            ItemDrop.ItemData item = itemDrop.m_itemData.Clone();
-            item.m_stack = stack.Amount;
-            item.m_dropPrefab = prefab;
-            if (!inventory.AddItem(item))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    public static void DropAllContents(Inventory? inventory, Vector3 dropPosition)
-    {
-        if (inventory == null)
-        {
-            return;
-        }
-
-        foreach (ItemDrop.ItemData item in inventory.GetAllItems().ToList())
-        {
-            int stack = item.m_stack;
-            inventory.RemoveItem(item, stack);
-            DropItem(item, stack, dropPosition);
-        }
-    }
-
-    public static void DropPriceItems(IEnumerable<ZoneBlueprintStorePriceItem> priceItems, Vector3 dropPosition)
-    {
-        foreach (ZoneBlueprintStorePriceItem item in ToPriceItems(ToRequirements(priceItems)))
-        {
-            GameObject? prefab = ZoneBlueprintStoreVisuals.FindItemPrefab(item.PrefabName);
-            ItemDrop? itemDrop = prefab ? prefab.GetComponent<ItemDrop>() : null;
-            if (itemDrop == null || item.Amount <= 0)
-            {
-                continue;
-            }
-
-            ItemDrop.ItemData drop = itemDrop.m_itemData.Clone();
-            drop.m_dropPrefab = prefab;
-            DropItem(drop, item.Amount, dropPosition);
-        }
     }
 
     public static void GiveOrDropItem(ItemDrop.ItemData prototype, int amount, Vector3 dropPosition, bool preferInventory, GameObject? dropPrefab = null)

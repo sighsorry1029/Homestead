@@ -1,80 +1,84 @@
 # Homestead
 
-Save a build as a blueprint and rebuild it with friends using a shared material chest. Trade copies for items in the Blueprint Store.
+Save a building with your hammer, rebuild it with friends and trade copies in the Blueprint Store.
 
-![A timber house with a thatched roof in the Meadows](https://i.ibb.co/S4V2z9pS/Screenshot-2026-05-31-160539.png)
+![A timber hall rises from its blueprint as the player supplies materials in stages](https://raw.githubusercontent.com/sighsorry1029/Homestead/main/docs/media/build.gif)
 
-*Try a sample house or save your own design.*
+*Add materials and close the chest to build supported pieces from the ground up.*
 
-![The Homestead hammer tab with area tools and blueprint thumbnails](https://i.ibb.co/FL5GVNbn/01-hammertab.png)
+![Dragging a saved hall into the first blueprint slot on the Homestead hammer tab](https://raw.githubusercontent.com/sighsorry1029/Homestead/main/docs/media/hammer.gif)
 
-*Your tools and blueprints share one hammer tab.*
+*Drag to reorder your blueprints. The folder button opens your blueprint files.*
 
-| Save a build | Rebuild it |
+| Area Save | Area Dismantle |
 | --- | --- |
-| ![Area Save rectangle around a building](https://i.ibb.co/qM3Bkd39/areasave.gif) | ![Blueprint preview and its construction chest](https://i.ibb.co/Wpnhwd60/blueprintbuild.gif) |
-| Yellow pieces are saved. Red pieces are skipped. | The chest lists the materials you still need. |
+| ![Selecting a hall, moving its preview aside and saving all 236 pieces as Meadow Hall](https://raw.githubusercontent.com/sighsorry1029/Homestead/main/docs/media/select.gif) | ![Dismantling the deck and then the hall behind it, one section at a time](https://raw.githubusercontent.com/sighsorry1029/Homestead/main/docs/media/dismantle.gif) |
+| Check the preview, name your plan and click **Save**. | Dismantle your own pieces one section at a time. |
 
-| Join sections | Clear an area |
+| Blueprint Snappoint | Blueprint Chest |
 | --- | --- |
-| ![Marking snap points on a building](https://i.ibb.co/JwDN0kMx/snappoints.gif) | ![Area Dismantle highlighting a group of pieces](https://i.ibb.co/Qjz7SDZg/dismantle.gif) |
-| Mark joints with **Blueprint Snappoint** before saving. | **Area Dismantle** removes eligible pieces you built. |
+| ![Marking six joints on a deck and snapping the saved section onto an existing beam](https://raw.githubusercontent.com/sighsorry1029/Homestead/main/docs/media/snap.gif) | ![The drawing board slides up to open the chest](https://raw.githubusercontent.com/sighsorry1029/Homestead/main/docs/media/chest.gif) |
+| Mark joints before saving. Aim at a beam to snap the next section into place. | Press `E` to add or take back materials. |
 
-![Blueprint Store showing listings, item prices and offers](https://i.ibb.co/Y7QdKQ7P/store.png)
+![A chest holding 96 of 436 wood, 3 of 5 stone and 1 of 4 deer hides](https://raw.githubusercontent.com/sighsorry1029/Homestead/main/docs/media/materials.png)
 
-*Preview a build, buy a copy or make an offer.*
+*Each slot shows stored / needed. **Place stacks** adds only what's missing.*
 
-| List a blueprint | Collect a purchase or payout |
+![Blueprint Store listings with item prices, sellers and buttons to buy or make an offer](https://raw.githubusercontent.com/sighsorry1029/Homestead/main/docs/media/store.png)
+
+*Preview a design, buy a copy or offer other items. You supply the building materials.*
+
+| Build Camera | Dvergr Circlet |
 | --- | --- |
-| ![Setting an item price at the blueprint price barrel](https://i.ibb.co/Pv4LZnKm/blueprintstore.gif) | ![Paying at the purchase chest and withdrawing earnings](https://i.ibb.co/qYddZS39/buyandwithdraw.gif) |
-| `Alt` + left-click a blueprint, place its price barrel and set a price. Confirm with `Alt + E`. | Pay at the purchase chest with `Alt + E`. Sellers collect the items from a payout chest. |
+| ![Orbiting a fixed point on the hall, then placing and removing a banner from the build camera](https://raw.githubusercontent.com/sighsorry1029/Homestead/main/docs/media/build-camera.gif) | ![The build camera lights the doorway and roof of a timber hall at night](https://raw.githubusercontent.com/sighsorry1029/Homestead/main/docs/media/camera.gif) |
+| Press `B` to build from the air. Press `N` to keep a point in view as you fly around it. | Equip a Dvergr circlet and press `L` to light your work as the camera moves. |
 
-![Detached build camera lighting a work area with a Dvergr circlet](https://i.ibb.co/ymQJrHRd/buildcamera.gif)
+![The hammer HUD shows offsets, a 22.5 degree rotation step, a 0.1 m grid and camera ranges at comfort 3](https://raw.githubusercontent.com/sighsorry1029/Homestead/main/docs/media/hud.png)
 
-*Light your work area with an equipped Dvergr circlet.*
+*Turn off **HUD Controls Help** to hide shortcuts and keep the numeric readout.*
 
 ## Build your first blueprint
 
-Install Homestead and BepInExPack with your mod manager. In multiplayer, every player and the host or dedicated server need the same Homestead version.
+Install BepInExPack and Homestead. Use the same Homestead version on all clients and the host or dedicated server.
 
-1. **Save.** Open **Homestead → Area Save** in the hammer menu. Scroll to rotate. Hold `Alt` while scrolling to resize, `Mouse4` for depth or `Mouse5` for width. Click and name your blueprint.
-2. **Place.** Select your blueprint. Nudge it with the arrow keys, adjust height with `PgUp` / `PgDn`, or toggle grid snap with `F3`. Click to place the construction chest.
-3. **Build.** Fill the chest with the listed materials. Anyone who meets the recipe and station requirements can aim at it and press `Alt + E`. Dismantling an unfinished plan returns its deposits.
+1. **Pick a plan.** Open **Homestead** in the hammer menu. Try a sample or copy a building with **Area Save**. For Area Save, click once to inspect the selection and again to name it. Press `Enter` to save.
+2. **Place the chest.** Select the blueprint, position the preview and click. Keep the chest within range of the required crafting stations.
+3. **Build in stages.** Deposit materials and close the chest. If work stalls, check supplies, station range and structural support.
 
-**World Hammer mode** skips recipe and station checks. Only pieces that still cost resources need materials. Finishing consumes any deposits. Store prices still apply.
+The chest prompt tells you what `Alt + E` will do.
+
+- **Collect materials and build** takes missing items from your inventory and checks support.
+- **Finish remaining pieces** skips the support check if the chest is already fully stocked. Unsupported pieces can collapse.
 
 ## Hammer controls
 
 | Action | Default controls |
 | --- | --- |
-| Move a preview | Use the arrow keys or `PgUp` / `PgDn`. Hold `Alt` to move 5 m per press. |
-| Toggle grid snap | Press `F3`. Set hammer and cultivator spacing separately under **04 - Placement Controls**. |
-| Change rotation step | Hold `Alt` and scroll while placing a piece or blueprint. The HUD shows the angle and, while held, the number of divisions per turn. |
-| Tilt an ordinary piece | Scroll with `Mouse4` for X or `Mouse5` for Z. |
-| Copy rotation | Aim at a piece and press `[`. Press `]` to reset. |
-| Build camera | `B` toggles the camera. `N` locks the view on a point. Entry requires a nearby crafting station and 1 comfort by default. |
-| Dvergr circlet | `L` toggles the light. Hold `Shift` and press ↑ / ↓ for brightness or ← / → for range. |
-| Area repair | Use **Repair** while cozy. The HUD shows the repair radius. |
+| Move | Arrow keys and `PgUp` / `PgDn` move 0.5 m. Hold `Alt` for 5 m. |
+| Grid snap | `F3` toggles the grid. Spacing starts at 0.1 m for hammers and 1 m for cultivators. |
+| Rotate | Scroll to turn. Hold `Alt` and scroll to change the rotation step. |
+| Tilt a piece | Scroll with `Mouse4` for X or `Mouse5` for Z. Press `[` to copy rotation or `]` to reset. |
+| Resize an area | Scroll with `Alt` for both dimensions, `Mouse4` for depth or `Mouse5` for width. |
+| Build camera | `B` toggles the camera. `N` locks the view. Start near a crafting station with at least 1 comfort. |
+| Area repair | Use **Repair** while cozy to fix nearby pieces. |
 
-## Files and server settings
+## Blueprint Store
 
-**Open Homestead Folder** leads to your local `Blueprints` folder. Edit settings in `BepInEx/config/sighsorry.Homestead.cfg`.
+Open **Homestead → Blueprint Store**. Choose **Buy → Preview** to inspect a design before paying.
 
-- **Access.** Everyone can use the tab and save pieces from any creator by default. Admins can restrict **Homestead Tab Access** and **Area Save Creator Mode**.
-- **Empty chests.** They expire after 30 minutes of inactivity by default. Set **Blueprint Chest Timeout Minutes** to `0` to keep them.
-- **Terrain Support.** Enable this to restore saved ground heights when a build is confirmed. It can overwrite terrain edits around the foundations.
+To sell, choose **Sell** and pick a blueprint in the hammer grid. Set a price in items and select **List for sale**. Use **Withdraw** to collect earnings.
+
+## Settings
+
+Edit `BepInEx/config/sighsorry.Homestead.cfg`.
+
+- **Preview Ghost Alpha** defaults to `0.4` for pieces still missing materials in placed blueprints.
+- **Terrain Support** is off by default. Enabling it can overwrite terrain edits around foundations.
 
 ## Compatibility
 
-- **SeneaL UI** users can choose **02 - Interface → Hammer Menu Placement → Category Filter** in Config Manager. Open **Categories → Homestead** in the build menu. The dedicated tab remains the default.
-- **Groundwork** takes priority while its planting grid is active. Homestead resumes snapping when you leave that mode if grid snap is on.
-- **CraftFrom / AzuCraftyBoxes** can pull missing materials from accessible nearby containers on confirmation. CraftFrom takes priority.
-- **Clan** allows restricted Area Save modes to include full members of your primary clan. Guests are excluded.
-- **Infinity Hammer** users choose which mod moves ordinary pieces with **Position Control Priority**.
-- **ComfyGizmo** controls rotation for ordinary pieces. Homestead still controls blueprint and area tool rotation.
-- **Path of Valheiman** requires Hugin's Flight for the build camera and a repair-radius passive for area repair by default. Servers can waive either requirement under **99 - Mod Compatibility** with **Require PoV Camera Node** or **Require PoV Area Repair Node**. Homestead controls both ranges. If your server previously turned off the camera node requirement under Build Camera, set it to **Off** in the new section.
-- **AreaRepair** or **AzuAreaRepair** takes over area repair. **Circlet Extended** takes over the circlet light.
+- **SeneaL UI** — Set **Hammer Menu Placement** to **Category Filter**, then open **Categories → Homestead**.
+- **InventorySlots** — Its container preview replaces the material icons while visible.
+- **CraftFrom** or **AzuCraftyBoxes** — `Alt + E` can also collect from nearby containers you can access.
 
-Homestead's build camera is adapted from [Azumatt's BuildCameraCustomHammersEdition](https://github.com/AzumattDev/BuildCameraCustomHammersEdition). Turn off Homestead's build camera if you use the standalone version.
-
-[GitHub repository](https://github.com/sighsorry1029/Homestead)
+[Player guide](https://github.com/sighsorry1029/Homestead/blob/main/docs/guide.md) · [Server settings](https://github.com/sighsorry1029/Homestead/blob/main/docs/guide.md#server-settings) · [More compatibility notes](https://github.com/sighsorry1029/Homestead/blob/main/docs/guide.md#compatibility)

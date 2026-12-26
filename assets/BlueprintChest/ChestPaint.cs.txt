@@ -1,0 +1,74 @@
+using UnityEngine;
+using static UnityEngine.Mathf;
+
+// One point-filtered texture shared by the hinges, lid and body. Alpha marks only the ink.
+static class ChestPaint
+{
+    const int N = 128;
+    static Color Pigment(int hex, float gain, float ink = 0) =>
+        new Color((hex >> 16) / 255f * gain, (hex >> 8 & 255) / 255f * gain, (hex & 255) / 255f * gain, ink);
+
+    public static Texture2D Atlas()
+    {
+        var map = new Texture2D(512,512,TextureFormat.RGBA32,true,false)
+            {name="Shipwright",wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Point,anisoLevel=3};
+        int[] pigments = {0x794627,0x703f26,0x86542e,0x70422b,0x49423e,0xab7632,0x583123,0x293854,
+                          0x263c62,0x253758,0xa48157,0x402719,0xdbe6ee,0x533322,0x3a281e,0x181615};
+        var rng = new System.Random(3082);
+        float Noise(float a,float b) => PerlinNoise(a,b) - .5f;
+        for(int tile=0;tile<16;tile++)
+        for(int y=0;y<N;y++)
+        for(int x=0;x<N;x++)
+        {
+            int a=x/2,b=y/2;
+            float n = (float)rng.NextDouble() - .5f;
+            float v = 1 + n*.066f + Noise(a*.67f,b*.6f)*.28f + Noise(a*.08f,b*.08f)*.26f;
+            if(tile<=3 || tile==11 || tile==13)
+            {
+                float dx = a - (12 + 13*(tile%4)), dy = b - (25 + 5*(tile%3));
+                float r = Sqrt(dx*dx*.21f + dy*dy);
+                float grainY = b + Noise(a*.055f+tile,b*.05f)*4 - 2*dy*Exp(-r*r/29);
+                v += Noise(a*.036f+tile*19,grainY*.57f)*.52f + Noise(a*.13f,grainY*.76f+tile)*.22f;
+                if(r<3.4f)v *= r<1.6f ? .45f : .81f+.21f*Sin(r*5);
+                if(Noise(a*.075f,grainY*.67f) < -.32f) v*=.61f;
+            }
+            if(tile==8 && (x%8==2 || y%8==2)) v+=.17f;
+            if(tile==8 || tile==9) v *= .72f+.28f*Clamp01(Min(x,127-x,y,127-y)/14f);
+            map.SetPixel(tile%4*N+x,tile/4*N+y,Pigment(pigments[tile],v));
+        }
+        void Line(int t,int x,int y,int X,int Y,int w=1,bool chalk=true)
+        {
+            int steps = Max(1,Max(Abs(X-x),Abs(Y-y)));
+            for(int i=0;i<=steps;i++){
+                int px=RoundToInt(Lerp(x,X,(float)i/steps)), py=RoundToInt(Lerp(y,Y,(float)i/steps));
+                for(int u=0;u<w;u++)for(int v=0;v<w;v++){
+                    var c=Pigment(chalk?0xab895f:0x364a68,.94f+(float)rng.NextDouble()*.11f,chalk?1:0);
+                    map.SetPixel(t%4*N+px+u-w/2,t/4*N+py+v-w/2,c);
+                }
+            }
+        }
+        void House(int t,int x,int y,int width,int height,int w)
+        {
+            int mid=x+width/2, eaves=y+height/2, ridge=y+height;
+            Line(t,x,y,x+width,y,w);
+            Line(t,x+5,y,x+5,eaves,w); Line(t,x+width-5,y,x+width-5,eaves,w);
+            Line(t,x+2,eaves,x+width-2,eaves,w);
+            Line(t,x,eaves-2,mid,ridge,w); Line(t,mid,ridge,x+width,eaves-2,w);
+            Line(t,mid,eaves,mid,ridge,w);
+            for(int s=-1;s<=1;s+=2) Line(t,mid,eaves,mid+s*width/5,ridge-height/5,w);
+        }
+        House(9,17,31,94,68,5);
+        House(8,80,77,37,32,2);
+        // Log hall floor plan with a porch, a doorway, and visible post sockets.
+        Line(8,11,37,11,90,2); Line(8,11,90,28,90,2); Line(8,28,90,28,106,2);
+        Line(8,28,106,50,106,2); Line(8,50,106,50,90,2); Line(8,50,90,69,90,2);
+        Line(8,69,90,69,37,2); Line(8,11,37,35,37,2); Line(8,44,37,69,37,2);
+        foreach(int x in new[]{11,28,50,69})
+        foreach(int y in new[]{37,61,90,106}) {
+            if(y==106 && (x==11 || x==69)) continue;
+            Line(8,x,y,x,y,4); Line(8,x,y,x,y,2,false);
+        }
+        map.Apply();
+        return map;
+    }
+}

@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using UnityEngine;
 
 namespace Homestead;
@@ -33,27 +32,7 @@ internal static class ZoneBlueprintStoreMaintenance
             return;
         }
 
-        if (!ZoneBlueprintStoreDraftRepository.HasOrphanDraftCandidates(grace))
-        {
-            return;
-        }
-
-        if (TryGetLiveDraftFiles(out HashSet<string> liveDraftFiles))
-        {
-            ZoneBlueprintStoreDraftRepository.SweepOrphanDrafts(liveDraftFiles, grace);
-        }
-    }
-
-    private static bool TryGetLiveDraftFiles(out HashSet<string> files)
-    {
-        if (ZoneBlueprintChestZdoRegistry.TryGetLiveOwnedDraftFiles(out HashSet<string> indexedFiles))
-        {
-            files = indexedFiles;
-            return true;
-        }
-
-        files = [];
-        return false;
+        ZoneBlueprintStoreDraftRepository.SweepOrphanDrafts(grace);
     }
 
     private static TimeSpan GetOrphanDraftGraceTime()

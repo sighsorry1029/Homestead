@@ -61,12 +61,12 @@ internal sealed class ZoneBlueprintStoreCatalog
     public List<ZoneBlueprintStoreOffer> Offers { get; set; } = [];
     public List<ZoneBlueprintStoreNotification> Notifications { get; set; } = [];
     public List<ZoneBlueprintStoreBalance> Balances { get; set; } = [];
+    public List<StoreReservation> Reservations { get; set; } = [];
     public List<ZonePurchaseReceipt> PendingDeliveries { get; set; } = [];
 }
 
 internal sealed class ZonePurchaseReceipt
 {
-    public string SourceChest { get; set; } = "";
     public bool Paid { get; set; }
     public string Id { get; set; } = "";
     public long World { get; set; }
@@ -82,6 +82,7 @@ internal sealed class ZonePurchaseReceipt
 
 internal sealed class ZoneBlueprintStoreListing
 {
+    public string PublishId { get; set; } = "";
     public string ListingId { get; set; } = "";
     public string Name { get; set; } = "";
     public string SellerName { get; set; } = "";
@@ -207,13 +208,9 @@ internal static class ZoneBlueprintStoreRpcType
 {
     public const string Error = "error";
     public const string List = "list";
-    public const string PriceChest = "price_chest";
+    public const string Trade = "trade";
     public const string Publish = "publish";
     public const string Preview = "preview";
-    public const string PreviewRestore = "preview_restore";
-    public const string Buy = "buy";
-    public const string ConfirmPurchase = "confirm";
-    public const string ConfirmListing = "confirm_listing";
     public const string Delist = "delist";
     public const string EditPrice = "edit_price";
     public const string CreateOffer = "create_offer";
@@ -225,9 +222,6 @@ internal static class ZoneBlueprintStoreRpcType
     public const string RecentNotifications = "recent_notifications";
     public const string ReadNotifications = "read_notifications";
     public const string SyncHidden = "sync_hidden";
-    public const string Withdraw = "withdraw";
-    public const string PurchaseComplete = "purchase_complete";
-    public const string WithdrawComplete = "withdraw_complete";
 }
 
 internal sealed class ZoneBlueprintStoreRpcEnvelope : IZoneBlueprintRpcEnvelope
@@ -290,27 +284,9 @@ internal interface IZoneBlueprintRpcEnvelope
     byte[] BlueprintPayload { get; set; }
 }
 
-internal sealed class ZoneBlueprintStorePriceChestRequest : IZoneBlueprintPayloadCarrier
-{
-    public string Name { get; set; } = "";
-    public string BlueprintEncoding { get; set; } = ZoneBlueprintNetworkPayload.GzipEncoding;
-    [YamlIgnore] public byte[] BlueprintPayload { get; set; } = [];
-    public string IconPngBase64 { get; set; } = "";
-    public ZoneBlueprintStoreTransformPayload? Target { get; set; }
-    public ZoneBlueprintStoreTransformPayload? PreviewAnchor { get; set; }
-}
-
-internal sealed class ZoneBlueprintStorePriceChestResponse
-{
-    public bool Success { get; set; }
-    public string Message { get; set; } = "";
-    public string ListingId { get; set; } = "";
-    public string Name { get; set; } = "";
-    public ZoneBlueprintStoreTransformPayload? Chest { get; set; }
-}
-
 internal sealed class ZoneBlueprintStorePublishRequest : IZoneBlueprintPayloadCarrier
 {
+    public string RequestId { get; set; } = "";
     public string Name { get; set; } = "";
     public List<ZoneBlueprintStorePriceItem> PriceItems { get; set; } = [];
     public string BlueprintEncoding { get; set; } = ZoneBlueprintNetworkPayload.GzipEncoding;
@@ -320,6 +296,7 @@ internal sealed class ZoneBlueprintStorePublishRequest : IZoneBlueprintPayloadCa
 
 internal sealed class ZoneBlueprintStoreStatusResponse
 {
+    public string RequestId { get; set; } = "";
     public bool Success { get; set; }
     public string Message { get; set; } = "";
     public string ListingId { get; set; } = "";
@@ -344,65 +321,6 @@ internal sealed class ZoneBlueprintStorePreviewResponse : IZoneBlueprintPayloadC
     public string Name { get; set; } = "";
     public string BlueprintEncoding { get; set; } = ZoneBlueprintNetworkPayload.GzipEncoding;
     [YamlIgnore] public byte[] BlueprintPayload { get; set; } = [];
-}
-
-internal sealed class ZoneBlueprintStorePreviewRestoreRequest
-{
-    public string Mode { get; set; } = "";
-    public string ListingId { get; set; } = "";
-    public string Name { get; set; } = "";
-    public string BlueprintFile { get; set; } = "";
-}
-
-internal sealed class ZoneBlueprintStorePreviewRestoreResponse : IZoneBlueprintPayloadCarrier
-{
-    public bool Success { get; set; }
-    public string Message { get; set; } = "";
-    public string Mode { get; set; } = "";
-    public string ListingId { get; set; } = "";
-    public string Name { get; set; } = "";
-    public string BlueprintFile { get; set; } = "";
-    public string BlueprintEncoding { get; set; } = ZoneBlueprintNetworkPayload.GzipEncoding;
-    [YamlIgnore] public byte[] BlueprintPayload { get; set; } = [];
-}
-
-internal sealed class ZoneBlueprintStoreBuyRequest
-{
-    public string ListingId { get; set; } = "";
-    public string OfferId { get; set; } = "";
-    public ZoneBlueprintStoreTransformPayload? Target { get; set; }
-    public ZoneBlueprintStoreTransformPayload? PreviewAnchor { get; set; }
-}
-
-internal sealed class ZoneBlueprintStoreBuyResponse
-{
-    public bool Success { get; set; }
-    public string Message { get; set; } = "";
-    public string ListingId { get; set; } = "";
-    public string OfferId { get; set; } = "";
-    public string Name { get; set; } = "";
-    public ZoneBlueprintStoreTransformPayload? Chest { get; set; }
-}
-
-internal sealed class ZoneBlueprintStoreConfirmPurchaseRequest
-{
-    public string ListingId { get; set; } = "";
-    public string OfferId { get; set; } = "";
-    public long ChestUserId { get; set; }
-    public uint ChestObjectId { get; set; }
-}
-
-internal sealed class ZoneBlueprintStoreConfirmListingRequest
-{
-    public string ListingId { get; set; } = "";
-    public List<ZoneBlueprintStorePriceItem> PriceItems { get; set; } = [];
-}
-
-internal sealed class ZoneBlueprintStoreConfirmListingResponse
-{
-    public bool Success { get; set; }
-    public string Message { get; set; } = "";
-    public string ListingId { get; set; } = "";
 }
 
 internal sealed class ZoneBlueprintStoreDelistRequest
@@ -484,18 +402,6 @@ internal sealed class ZoneBlueprintStorePurchaseCompleteResponse : IZoneBlueprin
     public string Name { get; set; } = "";
     public string BlueprintEncoding { get; set; } = ZoneBlueprintNetworkPayload.GzipEncoding;
     [YamlIgnore] public byte[] BlueprintPayload { get; set; } = [];
-}
-
-internal sealed class ZoneBlueprintStoreWithdrawRequest
-{
-    public ZoneBlueprintStoreTransformPayload? Target { get; set; }
-}
-
-internal sealed class ZoneBlueprintStoreWithdrawResponse
-{
-    public bool Success { get; set; }
-    public string Message { get; set; } = "";
-    public List<ZoneBlueprintStoreTransformPayload> Chests { get; set; } = [];
 }
 
 internal static class ZoneBlueprintPlanRpcType

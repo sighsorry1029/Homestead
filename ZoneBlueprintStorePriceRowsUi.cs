@@ -20,7 +20,7 @@ internal readonly struct ZoneBlueprintStorePriceRow
 
 internal static class ZoneBlueprintStorePriceRowsUi
 {
-    private const int SlotCount = ZoneBlueprintStoreChest.MaxPriceItemTypes;
+    private const int SlotCount = ZoneBlueprintStorePrices.MaxPriceItemTypes;
 
     public static void CreateColumnHeaders(HomesteadUi gui, Transform panel)
     {

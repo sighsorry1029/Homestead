@@ -1,16 +1,14 @@
 using System;
-using System.Collections.Generic;
+using System.Linq;
 using BepInEx.Logging;
 using UnityEngine;
-using Object = UnityEngine.Object;
 
 namespace Homestead;
 
 internal static class ZoneBlueprintStoreVisuals
 {
-    private const string StoreCompleteVfxPrefab = "vfx_HealthUpgrade";
     private static ManualLogSource? _logger;
-    private static bool _storeCompleteVfxMissingLogged;
+    private static AudioSource? _tradeSound;
 
     public static void Initialize(ManualLogSource logger)
     {
@@ -23,70 +21,35 @@ internal static class ZoneBlueprintStoreVisuals
         Player.m_localPlayer?.Message(type, message);
     }
 
-    public static void PlayCompletionVfx(Vector3 position)
+    internal static void PlayTradeSound()
     {
-        GameObject? prefab = ZNetScene.instance?.GetPrefab(StoreCompleteVfxPrefab) ?? HomesteadPrefabs.Instance.GetPrefab(StoreCompleteVfxPrefab);
-        if (!prefab)
+        var root = HomesteadUi.CustomGUIFront;
+        if (!root || !Player.m_localPlayer || !ZNet.instance || ZNet.instance.IsDedicated()) return;
+        try
         {
-            if (!_storeCompleteVfxMissingLogged)
+            if (!_tradeSound)
             {
-                _storeCompleteVfxMissingLogged = true;
-                _logger?.LogWarning($"Blueprint store payout VFX prefab '{StoreCompleteVfxPrefab}' was not found.");
+                var mixer = AudioMan.instance?.m_masterMixer?.FindMatchingGroups("GUI")
+                    .FirstOrDefault(group => group.name == "GUI");
+                if (!mixer) return;
+                // The UI root outlives individual store panels and owns the source until scene teardown.
+                _tradeSound = root!.AddComponent<AudioSource>();
+                _tradeSound.playOnAwake = false;
+                _tradeSound.spatialBlend = 0f;
+                _tradeSound.bypassReverbZones = true;
+                _tradeSound.outputAudioMixerGroup = mixer;
+                _tradeSound.volume = .5f;
             }
-
-            return;
+            AudioClip clip = BlueprintChestAssets.LoadTradeSound();
+            if (!clip) throw new InvalidOperationException("Missing trade coin clip");
+            _tradeSound!.clip = clip;
+            _tradeSound.pitch = UnityEngine.Random.Range(.9f, 1f);
+            _tradeSound.Play();
         }
-
-        Object.Instantiate(prefab, position + Vector3.up * 0.75f, Quaternion.identity);
-    }
-
-    public static void TryPlayStoreChestPlaceVfx(ZoneBlueprintStoreTransformPayload? payload, string mode)
-    {
-        if (ZNet.instance != null && ZNet.instance.IsServer())
+        catch (Exception ex)
         {
-            return;
+            _logger?.LogWarning($"Could not play store trade sound: {ex.Message}");
         }
-
-        if (!ZoneTransformPayload.TryRead(payload, out Vector3 position, out Quaternion rotation))
-        {
-            return;
-        }
-
-        ZoneBlueprintStoreChestPrefab.PlayPlaceEffect(mode, position, rotation);
-    }
-
-    public static void TryPlayStoreChestPlaceVfx(IEnumerable<ZoneBlueprintStoreTransformPayload>? payloads, string mode)
-    {
-        if (ZNet.instance != null && ZNet.instance.IsServer())
-        {
-            return;
-        }
-
-        if (payloads == null)
-        {
-            return;
-        }
-
-        foreach (ZoneBlueprintStoreTransformPayload payload in payloads)
-        {
-            if (!ZoneTransformPayload.TryRead(payload, out Vector3 position, out Quaternion rotation))
-            {
-                continue;
-            }
-
-            ZoneBlueprintStoreChestPrefab.PlayPlaceEffect(mode, position, rotation);
-        }
-    }
-
-    public static void PlayCompletionVfxAtPlayer()
-    {
-        Player player = Player.m_localPlayer;
-        if (player == null)
-        {
-            return;
-        }
-
-        PlayCompletionVfx(player.transform.position);
     }
 
     public static GameObject? FindItemPrefab(string prefabName)

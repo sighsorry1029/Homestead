@@ -86,7 +86,8 @@ internal static class ZoneBlueprintChestLifecycle
         long sender,
         long playerId)
     {
-        if (!nview.IsValid() || !nview.IsOwner())
+        if (!nview.IsValid() || !nview.IsOwner() ||
+            (nview.TryGetComponent(out ZoneBlueprintPlanAnchor anchor) && anchor.Busy))
         {
             return;
         }
@@ -138,7 +139,7 @@ internal static class ZoneBlueprintChestLifecycle
         return false;
     }
 
-    private static bool HasContainerAccess(Container? container, long playerId)
+    internal static bool HasContainerAccess(Container? container, long playerId)
     {
         if (container == null)
         {

@@ -345,12 +345,17 @@ internal static class ZoneBlueprintStoreUi
         _panel = ZoneBlueprintStorePanelLayout.CreatePanel(gui, HomesteadUi.CustomGUIFront.transform, ZoneBlueprintStorePanelKind.Large, "HomesteadBlueprintStorePanel");
 
         Transform panel = _panel.transform;
-        _ = gui.CreateText(HomesteadLocalization.Text("hs_store_title"), panel, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -28f), gui.AveriaSerifBold, 22, gui.ValheimOrange, true, Color.black, 620f, 30f, false);
+        Text title = gui.CreateText(HomesteadLocalization.Text("hs_store_title"), panel,
+            new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -28f),
+            gui.AveriaSerifBold, 22, gui.ValheimOrange, true, Color.black, 620f, 30f, false).GetComponent<Text>();
+        title.alignment = TextAnchor.MiddleCenter;
 
         Button refresh = gui.CreateButton(HomesteadLocalization.Text("hs_common_refresh"), panel, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(82f, -548f), 128f, 34f).GetComponent<Button>();
         refresh.onClick.AddListener(() => RequestCurrentPage());
+        Button sell = gui.CreateButton(HomesteadLocalization.Text("hs_store_sell"), panel, new Vector2(.5f, 1f), new Vector2(.5f, 1f), new Vector2(-158f, -548f), 128f, 34f).GetComponent<Button>();
+        sell.onClick.AddListener(ZoneBlueprintHammerTable.StartSelling);
         _withdrawButton = gui.CreateButton(HomesteadLocalization.Text("hs_common_withdraw"), panel, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -548f), 128f, 34f).GetComponent<Button>();
-        _withdrawButton.onClick.AddListener(ZoneBlueprintStore.RequestWithdraw);
+        _withdrawButton.onClick.AddListener(ZoneBlueprintStoreTradeUi.OpenWithdraw);
         _withdrawButtonText = _withdrawButton.GetComponentInChildren<Text>();
         if (_withdrawButtonText != null)
         {
@@ -1069,6 +1074,7 @@ internal static class ZoneBlueprintStoreUi
 
     private static void PrimaryAction(int index)
     {
+        if (ZoneBlueprintStoreTrade.Busy) { SetStatus(HomesteadLocalization.Text("hs_trade_pending")); return; }
         int listingIndex = index;
         if (listingIndex >= 0 && listingIndex < _listings.Count)
         {
@@ -1081,7 +1087,7 @@ internal static class ZoneBlueprintStoreUi
             }
 
             Close();
-            ZoneBlueprintStore.RequestPreview(listing.ListingId);
+            ZoneBlueprintStoreTradeUi.OpenPurchase(listing.ListingId, "", listing.Name, listing.PriceItems);
         }
     }
 
@@ -1138,7 +1144,7 @@ internal static class ZoneBlueprintStoreUi
         }
     }
 
-    private static void Close()
+    internal static void Close()
     {
         if (_activeListRequestId != 0)
         {

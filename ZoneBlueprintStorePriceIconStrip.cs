@@ -77,7 +77,7 @@ internal static class ZoneBlueprintStorePriceIconStrip
         }
     }
 
-    private static Sprite GetItemIcon(ZoneBlueprintStorePriceItem item)
+    internal static Sprite GetItemIcon(ZoneBlueprintStorePriceItem item)
     {
         string key = !string.IsNullOrWhiteSpace(item.PrefabName)
             ? item.PrefabName

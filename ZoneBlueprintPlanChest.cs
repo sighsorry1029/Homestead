@@ -10,7 +10,7 @@ using Random = UnityEngine.Random;
 
 namespace Homestead;
 
-internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
+internal sealed partial class ZoneBlueprintPlanAnchor : MonoBehaviour
 {
     internal const string BlueprintNameKey = "hs_blueprint_name";
     private const string AnchorXKey = "hs_anchor_x";
@@ -24,8 +24,10 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
     private const string MaterialPrefix = "hs_plan_material_";
     private const string RefundPayloadKey = "hs_plan_refund_payload";
     private const int RefundPayloadVersion = 1;
-    private const string ProgressSfxPrefab = "sfx_build_hammer_wood";
-    private const string ConfirmSfxPrefab = "vfx_StaminaUpgrade";
+    private static readonly int BoardReady = Shader.PropertyToID("_Ready");
+    private bool _boardLit;
+    private float _nextDepositEffect;
+    private bool _depositedDuringVisit;
     private const float CleanupCheckInterval = 30f;
     private const float FailedPlanReloadRetryInterval = 5f;
     private const float FailedPlanWarningInterval = 60f;
@@ -37,7 +39,12 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
     private WearNTear? _wearNTear;
     private ZoneBlueprintFile? _blueprint;
     private ZoneBlueprintCommands.BlueprintLoadPlan? _plan;
+    private readonly HashSet<int> _built = [];
+    private string _progressSnapshot = "";
+    private string? _planIdentity;
+    private bool _planMismatch;
     private List<ZoneBlueprintRequirement> _requirements = [];
+    private int _totalMaterials;
     private List<ZoneBlueprintCraftingStationRequirement> _stationRequirements = [];
     private string _loadedBlueprintName = "";
     private readonly ZoneBlueprintGhostOwner _previewGhost = new();
@@ -144,30 +151,29 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
         string name = GetBlueprintName();
         if (!ReloadPlan())
         {
-            return HomesteadLocalization.MaybeLocalize(HomesteadLocalization.Text("hs_blueprint_chest_data_missing"));
+            return HomesteadLocalization.MaybeLocalize(HomesteadLocalization.Text(
+                _planMismatch ? "hs_blueprint_progress_mismatch" : "hs_blueprint_chest_data_missing"));
         }
 
-        int required = GetRequiredTotal();
-        int deposited = GetDepositedTotal();
-        bool ready = required == 0 || deposited >= required;
-        string text = HomesteadLocalization.Format("hs_blueprint_chest_header", name, deposited, required);
+        int missing = GetRequiredTotal() - GetDepositedTotal();
+        bool staged = CanBuildInStages(_nview?.GetZDO(), BlueprintBuildCostPolicy.Capture(Player.m_localPlayer));
+        bool finish = staged && missing == 0;
+        string action = !staged ? "hs_blueprint_confirm_build" :
+            finish ? "hs_blueprint_finish_remaining" : "hs_blueprint_progress_confirm";
+        string text = HomesteadLocalization.Format("hs_blueprint_chest_header", name, _totalMaterials - missing, _totalMaterials);
+        text += HomesteadLocalization.Format("hs_blueprint_progress_pieces", _built.Count, _plan!.Entries.Count);
         text += HomesteadLocalization.Format("hs_hover_action", "$KEY_Use", HomesteadLocalization.Text("hs_blueprint_open_materials")) + "\n";
-        text += HomesteadLocalization.Format("hs_hover_action", FormatShortcut(BlueprintConfig.ChestConfirmHotkey), HomesteadLocalization.Text("hs_blueprint_confirm_build")) + "\n";
-        if (!ready)
-        {
-            text += "\n" + HomesteadLocalization.Text("hs_blueprint_missing") + "\n";
-            foreach (ZoneBlueprintRequirement requirement in GetMissingRequirements().Take(6))
-            {
-                text += $" <color=yellow>{requirement.Amount}</color> {Localization.instance.Localize(requirement.DisplayName)}\n";
-            }
-        }
+        text += HomesteadLocalization.Format("hs_hover_action", FormatShortcut(BlueprintConfig.ChestConfirmHotkey),
+            HomesteadLocalization.Text(action)) + "\n";
+        if (finish)
+            text += HomesteadLocalization.Text("hs_blueprint_finish_warning") + "\n";
 
         return Localization.instance.Localize(text);
     }
 
     public bool TryConfirm(Player player)
     {
-        if (CraftFromCompat.IsBlocked(this) && !(CraftFromCompat.IsAvailable && BlueprintConfig.AzuCraftyBoxesPullOnConfirm)) return true;
+        if (CraftFromCompat.IsBlocked(this) && !CraftFromCompat.IsAvailable) return true;
         if (_nview == null || !_nview.IsValid())
         {
             return true;
@@ -184,24 +190,65 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
             return true;
         }
 
-        if (_confirmInProgress || CraftFromCompat.IsBusy(this))
+        if (Busy || CraftFromCompat.IsBusy(this) || (_container && _container!.IsInUse()))
         {
             Message(player, HomesteadLocalization.Text("hs_blueprint_confirmation_in_progress"), MessageHud.MessageType.Center);
             return true;
         }
 
-        _confirmationCanceled = false;
-        _confirmationCommitted = false;
-        _confirmInProgress = true;
-        HomesteadPlugin.Instance.StartCoroutine(ConfirmWithPermit(player, zdo));
+        StartConfirmation(player, zdo, automatic: false);
         return true;
     }
 
-    private IEnumerator ConfirmWithPermit(Player player, ZDO zdo)
+    internal void BeginMaterialVisit()
+    {
+        _materialCursor = null;
+        _depositedDuringVisit = false;
+    }
+
+    internal void EndMaterialVisit()
+    {
+        _materialCursor = null;
+        Player player = Player.m_localPlayer;
+        if (Busy || !CanBuildAutomatically(player)) return;
+        ZDO chest = _nview!.GetZDO();
+        if (chest.GetBool(ConfirmedKey) || !CanBuildInStages(chest, BlueprintBuildCostPolicy.Capture(player))) return;
+        if (!_depositedDuringVisit && _container!.GetInventory().NrOfItems() == 0) return;
+        if (!ReloadPlan() || !TryGetAnchorTransform(out _, out _)) return;
+
+        // A normal inventory transfer can close before the next absorption tick.
+        AbsorbContainerMaterials();
+        if (!_depositedDuringVisit) return;
+        _depositedDuringVisit = false;
+        if (_container!.GetInventory().NrOfItems() != 0) return;
+        StartConfirmation(player, chest, automatic: true);
+    }
+
+    private bool CanBuildAutomatically(Player player, CraftingStation? placedStation = null) =>
+        player && player == Player.m_localPlayer && player.GetPlayerID() != 0 && !player.IsDead() &&
+        !player.IsTeleporting() && !player.InCutscene() && (player.transform.position - transform.position).sqrMagnitude <= 100f &&
+        _nview && _nview!.IsValid() && _nview.IsOwner() && _container && !_container!.IsInUse() &&
+        !CraftFromCompat.IsBusy(this) && !CraftFromCompat.IsBlocked(this) &&
+        (placedStation is null || CanUsePlacedStation(player, placedStation));
+
+    private void StartConfirmation(Player player, ZDO zdo, bool automatic, CraftingStation? placedStation = null)
+    {
+        _confirmationCanceled = false;
+        _confirmationCommitted = false;
+        _confirmInProgress = true;
+        HomesteadPlugin.Instance.StartCoroutine(ConfirmWithPermit(player, zdo, automatic, placedStation));
+    }
+
+    private IEnumerator ConfirmWithPermit(Player player, ZDO zdo, bool automatic, CraftingStation? placedStation)
     {
         string requestedName = zdo.GetString(BlueprintNameKey, "");
+        var originalPlan = _plan;
+        var ownerRevision = zdo.OwnerRevision;
         try
         {
+            // A pull on confirm must not turn a partial-build prompt into an unchecked finish.
+            bool finishRequested = !automatic && CanBuildInStages(zdo, BlueprintBuildCostPolicy.Capture(player)) &&
+                ReloadPlan() && GetDepositedTotal() == GetRequiredTotal();
             _confirmationPermit = ZoneBlueprintConfirmation.Begin(zdo);
             if (_confirmationPermit == null)
             {
@@ -216,18 +263,28 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
                 Message(player, HomesteadLocalization.Text("hs_blueprint_confirmation_incomplete"), MessageHud.MessageType.Center);
                 yield break;
             }
-            if (CraftFromCompat.IsAvailable && BlueprintConfig.AzuCraftyBoxesPullOnConfirm)
+            if (automatic)
             {
-                bool finished = false;
-                string status = "unavailable";
-                if (!BeginCraftFromPull(player, "confirm", message: true, (_, result) => { status = result; finished = true; }))
+                // Automatic builds spend only the existing ledger. Never acquire ownership, pull
+                // more items or fall back to an all-at-once confirmation on this path.
+                if (!CanBuildAutomatically(player, placedStation) || _plan != originalPlan || zdo.OwnerRevision != ownerRevision ||
+                    !TryGetAnchorTransform(out var position, out var orientation)) yield break;
+                var closePolicy = BlueprintBuildCostPolicy.Capture(player);
+                if (CanBuildInStages(zdo, closePolicy) && RefreshProgress())
+                    yield return ConfirmStages(player, zdo, requestedName, position, orientation, closePolicy, automatic: true, placedStation);
+                yield break;
+            }
+            if (CraftFromCompat.IsAvailable)
+            {
+                bool? pulled = null;
+                if (!BeginCraftFromPull(player, success => pulled = success))
                 {
                     Message(player, HomesteadLocalization.Text("hs_blueprint_confirmation_incomplete"), MessageHud.MessageType.Center);
                     yield break;
                 }
-                while (!finished && this && player && !_confirmationCanceled && CraftFromCompat.IsBusy(this))
+                while (!pulled.HasValue && this && player && !_confirmationCanceled && CraftFromCompat.IsBusy(this))
                     yield return null;
-                if (!finished || !CraftFromCompat.Succeeded(status) || _confirmationCanceled || !_confirmationPermit.IsValid)
+                if (pulled != true || _confirmationCanceled || !_confirmationPermit.IsValid)
                     yield break;
             }
             else if (!_nview.IsOwner()) _nview.ClaimOwnership();
@@ -251,13 +308,22 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
                 Message(player, HomesteadLocalization.Text("hs_blueprint_clear_chest_before_confirm"), MessageHud.MessageType.Center);
                 yield break;
             }
-            if (BlueprintConfig.AzuCraftyBoxesPullOnConfirm && !CraftFromCompat.IsInstalled)
-                TryPullAvailableMaterials(player, "confirm", message: true);
-            yield return ConfirmAsync(player, name, _blueprint, anchor, rotation, GetDepositedMaterials());
+            // An installed but unavailable CraftFrom must not fall back to a second provider.
+            if (!CraftFromCompat.IsInstalled) PullMaterialsOnConfirm(player);
+            if (!CanContinueConfirmation(name, anchor, rotation) || !RefreshProgress())
+            {
+                Message(player, HomesteadLocalization.Text("hs_blueprint_confirmation_incomplete"), MessageHud.MessageType.Center);
+                yield break;
+            }
+            var policy = BlueprintBuildCostPolicy.Capture(player);
+            if (CanBuildInStages(zdo, policy))
+                yield return ConfirmStages(player, zdo, name, anchor, rotation, policy, finishRequested: finishRequested);
+            else
+                yield return ConfirmAsync(player, name, _blueprint, anchor, rotation, GetDepositedMaterials());
         }
         finally
         {
-            CraftFromCompat.Cancel(this);
+            if (!automatic) CraftFromCompat.Cancel(this);
             if (_confirmationPermit != null) ZoneBlueprintConfirmation.End(_confirmationPermit, _confirmationCommitted);
             _confirmationPermit = null;
             _confirmInProgress = false;
@@ -273,12 +339,22 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
         Dictionary<string, int> deposited)
     {
         HomesteadCommandResult result = HomesteadCommandResult.Fail(HomesteadLocalization.Text("hs_blueprint_confirmation_incomplete"));
+        if (_built.Count > 0)
+        {
+            // Keep the original file and all ordinals intact for every other chest.
+            blueprint = new ZoneBlueprintFile
+            {
+                Name = blueprint.Name, TerrainContacts = blueprint.TerrainContacts, SnapPoints = blueprint.SnapPoints,
+                Entries = _plan!.Entries.Where((_, i) => !_built.Contains(i)).Select(e => e.Entry).ToList()
+            };
+        }
         yield return ZoneBlueprintCommands.FinalizeBlueprintPlanAsync(
                 name,
                 blueprint,
                 player,
                 anchorPosition,
                 anchorRotation,
+                transform.position,
                 deposited,
                 BlueprintBuildCostPolicy.Capture(player),
                 _confirmationPermit!.Creator,
@@ -317,6 +393,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
             return;
         }
 
+        if (_confirmInProgress) return;
         if (!ReloadPlan())
         {
             return;
@@ -365,6 +442,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 
     private bool HasRetainedMaterials()
     {
+        if (_nview?.GetZDO()?.GetInt(RevisionKey) > 0 || _nview?.GetZDO()?.GetInt(BuiltCountKey) > 0 || _confirmInProgress) return true;
         if ((_container?.m_inventory?.NrOfItems() ?? 0) > 0)
         {
             return true;
@@ -388,7 +466,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 
         if (!force && _plan != null && string.Equals(_loadedBlueprintName, name, StringComparison.OrdinalIgnoreCase))
         {
-            return true;
+            return RefreshProgress();
         }
 
         if (ShouldSkipFailedPlanReload(name, force))
@@ -416,7 +494,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
             ZoneBlueprintFile blueprint = ZoneBlueprintCommands.LoadBlueprintForPlan(name);
             ZoneBlueprintCommands.BlueprintLoadPlan plan = ZoneBlueprintCommands.CreateLoadPlanForBlueprint(blueprint, anchorPosition, anchorRotation);
             ApplyLoadedPlan(name, blueprint, plan);
-            return true;
+            return !_planMismatch;
         }
         catch (Exception localEx) when (ZoneBlueprintPlanRpc.TryGetCachedPreview(name, out ZoneBlueprintFile serverPreview))
         {
@@ -424,7 +502,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
             {
                 ZoneBlueprintCommands.BlueprintLoadPlan plan = ZoneBlueprintCommands.CreateLoadPlanForBlueprint(serverPreview, anchorPosition, anchorRotation);
                 ApplyLoadedPlan(name, serverPreview, plan);
-                return true;
+                return !_planMismatch;
             }
             catch (Exception previewEx)
             {
@@ -451,13 +529,14 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
         ZoneBlueprintFile blueprint,
         ZoneBlueprintCommands.BlueprintLoadPlan plan)
     {
-        List<ZoneBlueprintRequirement> requirements = ZoneBlueprintCommands.CollectRequirements(plan);
-        List<ZoneBlueprintCraftingStationRequirement> stationRequirements = ZoneBlueprintCommands.CollectCraftingStations(plan);
         ClearPreview();
         _blueprint = blueprint;
         _plan = plan;
-        _requirements = requirements;
-        _stationRequirements = stationRequirements;
+        _planIdentity = null;
+        RefreshProgress(force: true);
+        // Hover counts include spent materials. The inventory only exposes the remaining balance.
+        _totalMaterials = _built.Count == 0 ? GetRequiredTotal() :
+            ZoneBlueprintCommands.CollectRequirements(plan).Sum(cost => cost.Amount);
         _loadedBlueprintName = name;
         _lastReadySignature = null;
         ClearPlanLoadFailure();
@@ -465,9 +544,11 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 
     private void ClearLoadedPlan()
     {
+        SetBoardLit(false);
         _blueprint = null;
         _plan = null;
         _requirements = [];
+        _totalMaterials = 0;
         _stationRequirements = [];
         _loadedBlueprintName = "";
         _lastReadySignature = null;
@@ -520,7 +601,6 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
             return;
         }
 
-        string readyBefore = CaptureReadySignature();
         _absorbing = true;
         ZoneMaterialEscrow.AbsorbResult result;
         try
@@ -539,21 +619,21 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
             _container.Save();
             _lastReadySignature = null;
             Touch();
-            PlayProgressSfxIfReadyAdvanced(readyBefore, result.Accepted);
+            OnMaterialsDeposited(result.Accepted);
         }
     }
 
     public bool TryAcceptMaterialFromInventory(Inventory sourceInventory, ItemDrop.ItemData item, int requestedAmount, bool message)
     {
+        if (Busy || !ReloadPlan()) return false;
         if (_nview == null || !_nview.IsValid() || !_nview.IsOwner() || CraftFromCompat.IsBusy(this) || CraftFromCompat.IsBlocked(this)) return false;
-        string readyBefore = CaptureReadySignature();
         int accepted = AcceptMaterialFromInventory(sourceInventory, item, requestedAmount);
         if (accepted > 0)
         {
             _container?.Save();
             _lastReadySignature = null;
             Touch();
-            PlayProgressSfxIfReadyAdvanced(readyBefore, accepted);
+            OnMaterialsDeposited(accepted);
             if (message && Player.m_localPlayer != null && accepted < requestedAmount)
             {
                 Player.m_localPlayer.Message(MessageHud.MessageType.Center, HomesteadLocalization.Format("hs_blueprint_accepted_excess_inventory", accepted));
@@ -572,24 +652,20 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 
     public bool TryAcceptAllFromPlayer(Player player)
     {
+        if (Busy || !ReloadPlan()) return false;
         if (player == null || _nview == null || !_nview.IsValid() || !_nview.IsOwner() || CraftFromCompat.IsBusy(this) || CraftFromCompat.IsBlocked(this))
         {
             return false;
         }
 
-        Inventory inventory = player.GetInventory();
-        string readyBefore = CaptureReadySignature();
-        int accepted = 0;
-        accepted = ZoneMaterialEscrow.AddAmountsSaturating(accepted, CreateMaterialSession().AcceptAllNeeded(
-            inventory,
-            item => item.m_shared.m_questItem || player.IsItemEquiped(item)));
+        int accepted = AcceptAllFromPlayerInventory(player);
 
         if (accepted > 0)
         {
             _container?.Save();
             _lastReadySignature = null;
             Touch();
-            PlayProgressSfxIfReadyAdvanced(readyBefore, accepted);
+            OnMaterialsDeposited(accepted);
             player.Message(MessageHud.MessageType.Center, HomesteadLocalization.Format("hs_blueprint_accepted_materials", accepted));
             return true;
         }
@@ -598,51 +674,30 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
         return false;
     }
 
-    public int TryPullAvailableMaterials(Player player, string trigger, bool message)
+    private void PullMaterialsOnConfirm(Player player)
     {
-        if (CraftFromCompat.IsInstalled)
-        {
-            BeginCraftFromPull(player, trigger, message, (_, _) => { });
-            return 0;
-        }
-        if (player == null || _nview == null || !_nview.IsValid() || !_nview.IsOwner() || !ReloadPlan())
-        {
-            return 0;
-        }
+        if (!player || !_nview || !_nview.IsValid() || !_nview.IsOwner() || !ReloadPlan()) return;
 
-        string readyBefore = CaptureReadySignature();
         int playerAccepted = AcceptAllFromPlayerInventory(player);
-        int containerAccepted = 0;
-        if ((trigger == "confirm" && BlueprintConfig.AzuCraftyBoxesPullOnConfirm) ||
-            (trigger == "open" && BlueprintConfig.AzuCraftyBoxesPullOnOpen))
-        {
-            containerAccepted = TryPullFromAzuCraftyBoxes(player, trigger, message: false, playProgressSfx: false);
-        }
+        int containerAccepted = PullFromAzuCraftyBoxes();
+        int total = ZoneMaterialEscrow.AddAmountsSaturating(playerAccepted, containerAccepted);
+        if (total == 0) return;
 
-        int total = playerAccepted + containerAccepted;
-        if (total > 0)
-        {
-            _container?.Save();
-            _lastReadySignature = null;
-            Touch();
-            PlayProgressSfxIfReadyAdvanced(readyBefore, total);
-            if (message)
-            {
-                player.Message(MessageHud.MessageType.TopLeft, HomesteadLocalization.Format("hs_blueprint_pulled_materials", total, playerAccepted, containerAccepted));
-            }
-        }
-        return total;
+        _container?.Save();
+        _lastReadySignature = null;
+        Touch();
+        OnMaterialsDeposited(total);
+        player.Message(MessageHud.MessageType.TopLeft,
+            HomesteadLocalization.Format("hs_blueprint_pulled_materials", total, playerAccepted, containerAccepted));
     }
 
-    internal bool BeginCraftFromPull(Player player, string trigger, bool message, Action<int, string> completed)
+    private bool BeginCraftFromPull(Player player, Action<bool> completed)
     {
         if (!player || !_nview || !_nview.IsValid() || !_container || !ReloadPlan() || _confirmationCanceled) return false;
         string name = GetBlueprintName();
-        string readyBefore = CaptureReadySignature();
         return CraftFromCompat.Begin(this, player,
             () => CreateMaterialSession().GetMissingAfterInventory(_container.GetInventory(), CraftFromCompat.IsPlainItem),
-            () => !_confirmationCanceled && GetBlueprintName() == name &&
-                (trigger == "confirm" ? _confirmationPermit?.IsValid == true : !_confirmInProgress),
+            () => !_confirmationCanceled && _confirmationPermit?.IsValid == true && GetBlueprintName() == name,
             amounts =>
             {
                 ZoneMaterialEscrow.Session session = CreateMaterialSession();
@@ -652,24 +707,25 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
             () => { _lastReadySignature = null; _lastInventorySignatureHash = null; },
             (amount, status) =>
             {
-                if (CraftFromCompat.Succeeded(status))
+                bool success = CraftFromCompat.Succeeded(status);
+                if (success)
                 {
                     _lastReadySignature = null;
                     _lastInventorySignatureHash = null;
                     Touch();
                     if (amount > 0)
                     {
-                        PlayProgressSfxIfReadyAdvanced(readyBefore, amount);
-                        if (message) player.Message(MessageHud.MessageType.TopLeft,
+                        OnMaterialsDeposited(amount);
+                        player.Message(MessageHud.MessageType.TopLeft,
                             HomesteadLocalization.Format("hs_blueprint_accepted_materials", amount));
                     }
                 }
-                else if (message) Message(player, HomesteadLocalization.Text("hs_blueprint_confirmation_incomplete"), MessageHud.MessageType.Center);
-                completed(amount, status);
+                else Message(player, HomesteadLocalization.Text("hs_blueprint_confirmation_incomplete"), MessageHud.MessageType.Center);
+                completed(success);
             });
     }
 
-    public int TryPullFromAzuCraftyBoxes(Player player, string trigger, bool message, bool playProgressSfx = true)
+    private int PullFromAzuCraftyBoxes()
     {
         if (_nview == null || !_nview.IsValid() || !_nview.IsOwner() || CraftFromCompat.IsBusy(this) ||
             CraftFromCompat.IsBlocked(this) || !ReloadPlan())
@@ -678,33 +734,8 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
         }
 
         ZoneMaterialEscrow.Session session = CreateMaterialSession();
-        List<ZoneBlueprintRequirement> missing = session.GetMissingRequirements();
-        if (missing.Count == 0)
-        {
-            return 0;
-        }
-
-        string readyBefore = playProgressSfx ? CaptureReadySignature() : "";
-        int pulled = AzuCraftyBoxesCompat.PullMissingMaterials(this, missing, (requirement, amount) => session.AcceptPulled(requirement, amount));
-        if (pulled <= 0)
-        {
-            return 0;
-        }
-
-        _container?.Save();
-        _lastReadySignature = null;
-        Touch();
-        if (playProgressSfx)
-        {
-            PlayProgressSfxIfReadyAdvanced(readyBefore, pulled);
-        }
-
-        if (message)
-        {
-            player.Message(MessageHud.MessageType.TopLeft, HomesteadLocalization.Format("hs_blueprint_pulled_from_containers", pulled));
-        }
-
-        return pulled;
+        return AzuCraftyBoxesCompat.PullMissingMaterials(this, session.GetMissingRequirements(),
+            (requirement, amount) => session.AcceptPulled(requirement, amount));
     }
 
     private int AcceptAllFromPlayerInventory(Player player)
@@ -738,52 +769,29 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
         AddRefundMaterial(requirement, amount);
     }
 
-    private void PlayConfirmSfx()
+    private void OnMaterialsDeposited(int amount)
     {
-        PlayLocalEffect(ConfirmSfxPrefab, "confirm");
+        if (amount <= 0) return;
+        if (!_confirmInProgress) _depositedDuringVisit = true;
+        if (Time.unscaledTime < _nextDepositEffect) return;
+        _nextDepositEffect = Time.unscaledTime + .15f;
+        BlueprintChestAssets.Play(transform.position, transform.rotation, finished: false);
     }
 
-    private void PlayProgressSfxIfReadyAdvanced(string readyBefore, int acceptedAmount)
+    private bool HasAllMaterials()
     {
-        if (acceptedAmount <= 0)
-        {
-            return;
-        }
-
-        string readyAfter = CaptureReadySignature();
-        if (string.Equals(readyBefore, readyAfter, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        PlayLocalEffect(ProgressSfxPrefab, "progress");
+        foreach (var requirement in _requirements)
+            if (GetDeposited(requirement.ItemName) < requirement.Amount) return false;
+        return _requirements.Count > 0;
     }
 
-    private string CaptureReadySignature()
+    private void SetBoardLit(bool lit)
     {
-        if (_plan == null && !ReloadPlan())
-        {
-            return "";
-        }
-
-        GetReadyEntryIndices(out string signature);
-        return signature;
-    }
-
-    private void PlayLocalEffect(string prefabName, string label)
-    {
-        if (Player.m_localPlayer == null)
-        {
-            return;
-        }
-
-        GameObject? prefab = FindPrefab(prefabName);
-        if (!prefab)
-        {
-            return;
-        }
-
-        Instantiate(prefab, transform.position, Quaternion.identity);
+        if (_boardLit == lit || !MaterialMan.instance) return;
+        // Share WearNTear's property block so highlights do not erase the drawing.
+        if (lit) MaterialMan.instance.SetValue<float>(gameObject, BoardReady, 1f);
+        else MaterialMan.instance.ResetValue(gameObject, BoardReady);
+        _boardLit = lit;
     }
 
     private void UpdatePreview()
@@ -793,6 +801,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
             return;
         }
 
+        SetBoardLit(HasAllMaterials());
         if (_planVisual) _planVisual!.SetColor(BlueprintConfig.PreviewGhostColor);
         if (!TryGetAnchorTransform(out Vector3 anchorPosition, out Quaternion anchorRotation))
         {
@@ -835,12 +844,12 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
             ClearPreview();
             GameObject root = _previewGhost.CreateEmpty($"HomesteadPlanPreview_{GetBlueprintName()}");
             _planVisual = root.AddComponent<ZoneBlueprintPlanPreview>();
-            _planVisual.Initialize(_plan.Entries, readyEntries, BlueprintConfig.PreviewGhostColor);
+            _planVisual.Initialize(_plan.Entries, readyEntries, BlueprintConfig.PreviewGhostColor, _built);
             RebuildStationPreview();
         }
         else
         {
-            _planVisual!.SetReady(readyEntries);
+            _planVisual!.SetReady(readyEntries, _built);
             UpdateStationPreview();
         }
         _previewGhost.SetTransform(previewAnchor, previewRotation);
@@ -905,7 +914,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
     private HashSet<int> GetReadyEntryIndices(out string signature)
     {
         HashSet<int> readyEntries = [];
-        if (_plan == null)
+        if (_plan == null || CanBuildInStages(_nview?.GetZDO(), BlueprintBuildCostPolicy.Capture(Player.m_localPlayer)))
         {
             signature = "";
             return readyEntries;
@@ -930,6 +939,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 
         foreach ((ZoneBlueprintCommands.BlueprintLoadEntry entry, int index) in orderedEntries)
         {
+            if (_built.Contains(index)) continue;
             Dictionary<string, ZoneBlueprintRequirement> entryRequirements = ZoneBlueprintCommands.GetEntryRequirements(entry);
             if (entryRequirements.Values.Any(requirement =>
                     !budget.TryGetValue(requirement.ItemName, out int available) ||
@@ -950,14 +960,9 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
         return readyEntries;
     }
 
-    private IEnumerable<ZoneBlueprintRequirement> GetMissingRequirements()
-    {
-        return CreateMaterialSession().GetMissingRequirements();
-    }
-
     public List<ZoneBlueprintRequirement> GetMissingRequirementList()
     {
-        return GetMissingRequirements().ToList();
+        return CreateMaterialSession().GetMissingRequirements();
     }
 
     private int GetRequiredTotal()
@@ -1038,13 +1043,11 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 
     private List<RefundMaterial> ReadRefundMaterials()
     {
-        ZDO? zdo = _nview?.GetZDO();
-        if (zdo == null)
-        {
-            return [];
-        }
+        return DecodeRefund(_nview?.GetZDO()?.GetString(RefundPayloadKey, "") ?? "");
+    }
 
-        string payload = zdo.GetString(RefundPayloadKey, "");
+    private static List<RefundMaterial> DecodeRefund(string payload)
+    {
         if (string.IsNullOrWhiteSpace(payload))
         {
             return [];
@@ -1060,6 +1063,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
             }
 
             int count = package.ReadInt();
+            if (count < 0 || count > package.Size() / 6) return [];
             List<RefundMaterial> materials = new(count);
             for (int i = 0; i < count; i++)
             {
@@ -1087,6 +1091,11 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
             return;
         }
 
+        zdo.Set(RefundPayloadKey, EncodeRefund(materials));
+    }
+
+    private static string EncodeRefund(IEnumerable<RefundMaterial> materials)
+    {
         List<RefundMaterial> activeMaterials = materials
             .Where(item => item.Amount > 0 && !string.IsNullOrWhiteSpace(item.ItemName))
             .OrderBy(item => item.ItemName, StringComparer.Ordinal)
@@ -1094,8 +1103,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 
         if (activeMaterials.Count == 0)
         {
-            zdo.Set(RefundPayloadKey, "");
-            return;
+            return "";
         }
 
         ZPackage package = new();
@@ -1108,7 +1116,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
             package.Write(material.Amount);
         }
 
-        zdo.Set(RefundPayloadKey, package.GetBase64());
+        return package.GetBase64();
     }
 
     private void ClearRefundMaterials()
@@ -1132,7 +1140,11 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
             return false;
         }
 
-        ZDO zdo = _nview.GetZDO();
+        return TryReadAnchor(_nview.GetZDO(), out position, out rotation);
+    }
+
+    private static bool TryReadAnchor(ZDO zdo, out Vector3 position, out Quaternion rotation)
+    {
         position = new Vector3(
             ReadRequiredFloat(zdo, AnchorXKey),
             ReadRequiredFloat(zdo, AnchorYKey),
@@ -1179,6 +1191,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
         ZDO? zdo = _nview.GetZDO();
         return zdo != null &&
                !zdo.GetBool(ConfirmedKey, false) &&
+               zdo.GetInt(RevisionKey) == _confirmationPermit.InitialRevision &&
                string.Equals(GetBlueprintName(), name, StringComparison.OrdinalIgnoreCase) &&
                TryGetAnchorTransform(out Vector3 currentAnchor, out Quaternion currentRotation) &&
                (currentAnchor - anchorPosition).sqrMagnitude < 0.0001f &&
@@ -1217,7 +1230,7 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 
         try
         {
-            PlayConfirmSfx();
+            BlueprintChestAssets.Play(transform.position, transform.rotation, finished: true);
         }
         catch (Exception ex)
         {
@@ -1325,16 +1338,6 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
         }
     }
 
-    public void DrawRequirementOverlay(InventoryGrid grid)
-    {
-        if (grid == null || !ReloadPlan())
-        {
-            return;
-        }
-
-        ZoneMaterialEscrow.DrawRequirementOverlay(grid, GetMissingRequirementList(), "hs_blueprint_requirement_tooltip");
-    }
-
     public static bool TryGetAnchor(Container? container, out ZoneBlueprintPlanAnchor anchor)
     {
         anchor = null!;
@@ -1410,7 +1413,6 @@ internal sealed class ZoneBlueprintPlanAnchor : MonoBehaviour
 internal static class ZoneBlueprintPlanChestPrefab
 {
     internal const string PrefabName = "piece_chest_wood_blueprint";
-    private const string BasePrefabName = "piece_chest_wood";
     internal static readonly int PrefabHash = StringExtensionMethods.GetStableHashCode(PrefabName);
 
     private static ManualLogSource? _logger;
@@ -1441,7 +1443,9 @@ internal static class ZoneBlueprintPlanChestPrefab
             chestRotation);
     }
 
-    public static HomesteadCommandResult PlacePlanChest(string blueprintName, long playerId, string ownerPlatformId, Vector3 anchor, Quaternion anchorRotation, Vector3 chestPosition, Quaternion chestRotation, long vfxExcludePeer = 0L)
+    public static HomesteadCommandResult PlacePlanChest(string blueprintName, long playerId, string ownerPlatformId,
+        Vector3 anchor, Quaternion anchorRotation, Vector3 chestPosition, Quaternion chestRotation,
+        long vfxExcludePeer = 0L)
     {
         RegisterPrefab();
         if (!ZoneBlueprintChestLifecycle.CanPlaceChests(ownerPlatformId, requestedCount: 1, out string limitReason))
@@ -1464,6 +1468,8 @@ internal static class ZoneBlueprintPlanChestPrefab
                 chest,
                 PrefabHash,
                 "Blueprint plan chest");
+            // Material slots represent ZDO balances. Multi User Chest validates physical stacks.
+            zdo.Set("MUC_Ignore", true);
             Piece piece = chest.GetComponent<Piece>();
             if (piece != null)
             {
@@ -1543,19 +1549,21 @@ internal static class ZoneBlueprintPlanChestPrefab
             return;
         }
 
-        GameObject? basePrefab = ZoneChestPlacement.GetCanonicalNetworkChestBasePrefab(BasePrefabName);
-        if (!basePrefab)
+        if (!ZNetScene.instance) return;
+        GameObject? source = BlueprintChestAssets.Load();
+        if (!source)
         {
             return;
         }
 
-        GameObject prefab = HomesteadPrefabs.Instance.CreateClonedPrefab(PrefabName, basePrefab);
+        GameObject prefab = HomesteadPrefabs.Instance.CreateClonedPrefab(PrefabName, source);
         if (!prefab)
         {
             return;
         }
 
         ConfigurePrefab(prefab);
+        BlueprintChestAssets.ConfigureEffects(prefab.GetComponent<Piece>(), prefab.GetComponent<Container>(), prefab.GetComponent<WearNTear>());
         HomesteadPrefabs.Instance.AddPrefab(prefab);
         HomesteadPrefabs.Instance.RegisterToZNetScene(prefab);
         _logger?.LogInfo("Registered Homestead blueprint chest prefab.");

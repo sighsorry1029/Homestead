@@ -110,14 +110,13 @@ internal static class ZoneBlueprintToolPieceFactory
         string name,
         ZoneBlueprintFile blueprint,
         Piece.PieceCategory category,
-        string storeListInputLabel,
         bool queueMissingIcon)
     {
         GameObject toolObject = new(BlueprintPrefabName(name));
         InventorySlotsCompat.ExcludePrefabFromCodex(toolObject);
         Object.DontDestroyOnLoad(toolObject);
         Piece piece = toolObject.AddComponent<Piece>();
-        UpdateBlueprint(piece, name, blueprint, category, storeListInputLabel, queueMissingIcon);
+        UpdateBlueprint(piece, name, blueprint, category, queueMissingIcon);
         piece.m_enabled = true;
         piece.m_canRotate = false;
         piece.m_clipEverything = true;
@@ -129,7 +128,6 @@ internal static class ZoneBlueprintToolPieceFactory
         string name,
         ZoneBlueprintFile blueprint,
         Piece.PieceCategory category,
-        string storeListInputLabel,
         bool queueMissingIcon)
     {
         ZoneBlueprintSaveToolMarker marker = piece.GetComponent<ZoneBlueprintSaveToolMarker>() ?? piece.gameObject.AddComponent<ZoneBlueprintSaveToolMarker>();
@@ -137,7 +135,7 @@ internal static class ZoneBlueprintToolPieceFactory
         marker.BlueprintName = name;
 
         piece.m_name = name;
-        piece.m_description = HomesteadLocalization.Format("hs_blueprint_piece_desc", blueprint.Entries.Count, storeListInputLabel);
+        piece.m_description = HomesteadLocalization.Format("hs_blueprint_piece_desc", blueprint.Entries.Count);
         piece.m_category = category;
         piece.m_resources = Array.Empty<Piece.Requirement>();
         bool hasCachedIcon = ZoneBlueprintVisuals.TryGetIcon(name, out Sprite? icon);

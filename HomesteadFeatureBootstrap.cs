@@ -61,7 +61,7 @@ internal static class HomesteadFeatureBootstrap
         ZoneSessionResetRegistry.Register("Build camera", ZoneBuildCamera.ResetForWorldSession);
         ZoneSessionResetRegistry.Register("Path of Valheiman passive queries", PathOfValheimanCompat.ResetForWorldSession);
         ZoneSessionResetRegistry.Register("Placement adjustments", ZonePlacementAdjust.ResetForWorldSession);
-        ZoneSessionResetRegistry.Register("ContentsWithin preview", ZoneContentsWithinBlueprintChestPreview.ResetForWorldSession);
+        ZoneSessionResetRegistry.Register("Blueprint material hover", ZoneBlueprintPlanAnchor.ResetMaterialHover);
         ZoneSessionResetRegistry.Register("Dvergr circlet", ZoneDvergrCirclet.ResetForWorldSession);
         ZoneSessionResetRegistry.Register("Status HUD", ZoneAreaToolStatusHud.Shutdown);
     }
@@ -78,7 +78,6 @@ internal static class HomesteadFeatureBootstrap
         ZoneBlueprintSaveToolMenu.Update();
         ZoneBlueprintPlanRpc.Update();
         ZoneBlueprintStore.Update();
-        ZoneBlueprintPurchaseHandoff.Update();
         ZoneBuildCamera.Update();
         ZoneGridSnap.Update();
         ZoneDvergrCirclet.Update();
@@ -90,7 +89,6 @@ internal static class HomesteadFeatureBootstrap
     {
         ZoneSessionResetRegistry.ResetForWorldSession("shutdown");
         CraftFromCompat.Shutdown();
-        ZoneBlueprintPurchaseHandoff.Reset();
         ZoneBuildCameraFirstPersonCompat.Shutdown();
         PlantEasilyCompat.Shutdown();
         GroundworkCompat.Shutdown();
@@ -101,6 +99,7 @@ internal static class HomesteadFeatureBootstrap
         ZoneBlueprintStoreDraftRepository.Flush(force: true);
         HomesteadUi.Shutdown();
         HomesteadPrefabs.Shutdown();
+        BlueprintChestAssets.Shutdown();
         ZoneBlueprintDitherShader.Shutdown();
     }
 

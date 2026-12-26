@@ -36,7 +36,8 @@ public sealed partial class Probe
         synthetic.AddComponent<WearNTear>();
         Material original = floor.GetComponentsInChildren<MeshRenderer>(true)
             .SelectMany(r => r.sharedMaterials).First(m => m && m.shader.name == "Custom/Piece");
-        Material second = new Material(original);
+        Material second = new Material(ZNetScene.instance.GetPrefab("stone_fence").GetComponentsInChildren<MeshRenderer>(true)
+            .SelectMany(r => r.sharedMaterials).First(m => m && m.shader.name == "Custom/StaticRock"));
         Material transparent = new Material(original) { renderQueue = 3000 };
         Mesh twoSlots = new Mesh { name = "HeldPreviewTwoSlots", subMeshCount = 2 };
         twoSlots.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.forward, Vector3.right + Vector3.forward, Vector3.up + Vector3.forward };
@@ -44,9 +45,20 @@ public sealed partial class Probe
         twoSlots.SetTriangles(new[] { 3, 4, 5 }, 1);
         twoSlots.RecalculateNormals();
         synthetic.AddComponent<MeshFilter>().sharedMesh = twoSlots;
-        synthetic.AddComponent<MeshRenderer>().sharedMaterials = new[] { original, second };
+        MeshRenderer shared = synthetic.AddComponent<MeshRenderer>();
+        shared.sharedMaterials = new[] { original, second };
+        GameObject low = new GameObject("LowerOnly");
+        low.transform.SetParent(synthetic.transform, false);
+        low.AddComponent<MeshFilter>().sharedMesh = twoSlots;
+        MeshRenderer lower = low.AddComponent<MeshRenderer>();
+        lower.sharedMaterials = shared.sharedMaterials;
+        synthetic.AddComponent<LODGroup>().SetLODs(new[]
+        {
+            new LOD(0.5f, new Renderer[] { shared }),
+            new LOD(0.01f, new Renderer[] { shared, lower })
+        });
         GameObject fallback = new GameObject("UnmergedTransparent");
-        fallback.transform.SetParent(synthetic.transform, false);
+        fallback.transform.SetParent(low.transform, false);
         fallback.AddComponent<MeshFilter>().sharedMesh = twoSlots;
         fallback.AddComponent<MeshRenderer>().sharedMaterials = new[] { transparent, transparent };
         prefabs.Add(prefabHash, synthetic);
@@ -96,6 +108,10 @@ public sealed partial class Probe
             Check(root && root.GetComponent(previewType), "held blueprint uses the shared preview owner before placing any chest");
             Check(root.transform.childCount == 24, "held fixture includes all real floors and registered multi-slot test pieces");
             Renderer[] sources = root.GetComponentsInChildren<Renderer>(true).Where(r => r.enabled).ToArray();
+            Check(lower.enabled && sources.All(r => r.name != "LowerOnly") &&
+                sources.Count(r => r.sharedMaterials.Contains(second)) == 8 &&
+                sources.Count(r => r.name == "UnmergedTransparent") == 8,
+                "held LOD filtering keeps shared and unlisted child renderers without changing the prefab");
             Material[][] materials = sources.Select(r => r.sharedMaterials).ToArray();
             Mesh[] sourceMeshes = Visible(root).Select(f => f.sharedMesh).Distinct().ToArray();
             long originalIndices = Indices(root);
@@ -115,15 +131,37 @@ public sealed partial class Probe
             Check(root.GetComponentsInChildren<Collider>(true).Length == 0 && root.GetComponentsInChildren<ZNetView>(true).Length == 0,
                 "held merge introduces no collision or network object");
             Mesh[] combined = Visible(root).Select(f => f.sharedMesh).Except(sourceMeshes).ToArray();
-            Check(combined.Length >= 3, "held preview combines real floor and both synthetic material slots");
+            Check(combined.Length >= 3 && Visible(root).Any(f => combined.Contains(f.sharedMesh) &&
+                f.GetComponent<Renderer>().sharedMaterial == second), "held preview combines the Custom/StaticRock slot");
             alpha.BoxedValue = 0f;
             Check(Visible(root).SelectMany(f => f.GetComponent<Renderer>().sharedMaterials).All(m => materials.SelectMany(a => a).Contains(m)),
                 "placed-preview alpha zero leaves held source materials unchanged");
-            for (int i = 0; i < 3; i++)
+            void CheckChest(int i, string change)
             {
-                toolType.GetField("_anchor", Any).SetValue(tool, new Vector3(10 + i, 50, 20));
-                toolType.GetField("_anchorRotation", Any).SetValue(tool, Quaternion.Euler(0, 90 * (i + 1), 0));
+                var anchor = new Vector3(10 + i, 50, 20);
+                var rotation = Quaternion.Euler(0, i < 2 ? 90 : 180, 0);
+                var chestRotation = Quaternion.Euler(0, i < 3 ? 0 : i == 3 ? 33 : 33.02f, 0);
+                toolType.GetField("_anchor", Any).SetValue(tool, anchor);
+                toolType.GetField("_anchorRotation", Any).SetValue(tool, rotation);
+                toolType.GetField("_chestRotation", Any).SetValue(tool, chestRotation);
                 HammerInvoke(tool, "UpdatePreviewTransform");
+                var chest = (GameObject)toolType.GetField("_chestPreviewRoot", Any).GetValue(tool);
+                var expected = (Vector3)HammerInvoke(HammerType("ZoneBlueprintCommands"), "GetPlanChestPosition",
+                    blueprint, anchor, rotation, chestRotation);
+                if (!chest || (chest.transform.position - expected).sqrMagnitude >= 1e-8f)
+                    System.IO.File.AppendAllText(report, $"Held chest {change}: preview={(chest ? chest.transform.position.ToString("F6") : "missing")}, " +
+                        $"placement={expected.ToString("F6")} anchor={anchor} tool={tool.transform.position}\n");
+                Check(chest && (chest.transform.position - expected).sqrMagnitude < 1e-8f,
+                    $"held chest matches placement after {change}");
+            }
+            CheckChest(0, "first activation");
+            prefabs.Remove(prefabHash);
+            try { CheckChest(0, "prefab removal"); }
+            finally { prefabs.Add(prefabHash, synthetic); }
+            CheckChest(0, "prefab registration");
+            for (int i = 1; i < 5; i++)
+            {
+                CheckChest(i, $"translation and independent rotations ({i})");
                 yield return null;
             }
             Check(combined.All(mesh => mesh && Visible(root).Any(f => f.sharedMesh == mesh)),
@@ -145,7 +183,7 @@ public sealed partial class Probe
                 "selecting another held blueprint replaces and disposes the previous batch");
             root = Root();
             combined = Visible(root).Select(f => f.sharedMesh).Except(sourceMeshes).ToArray();
-            Call("ZoneBlueprintStorePreviewTool", "ActivateListing", name, blueprint);
+            Call("ZoneBlueprintStorePreviewTool", "Activate", name, blueprint);
             yield return null;
             Check(!root && combined.All(mesh => !mesh) && !Root(), "switching held blueprint to Alt listing releases held root and meshes");
             Call("ZoneBlueprintPlacementTool", "Activate", player, name);
@@ -160,6 +198,26 @@ public sealed partial class Probe
             merge.SetSerializedValue("Off");
             merge.SetSerializedValue("On");
             Check(!Root(), "changing merge after deactivation does not recreate the held visual");
+            // The same two-slot rock fixture now spans a world batch and a few individual pieces.
+            var worldRoot = new GameObject("PlanRockProbe");
+            try
+            {
+                string rocks = "#Name:" + name + "\n#Pieces\n" + string.Concat(Enumerable.Range(0, 16)
+                    .Select(i => $"{name};Building;{i};0;0;0;0;0;1;\"\";1;1;1\n"));
+                var file = Call("ZoneBlueprintFileFormat", "Deserialize", rocks, name);
+                var plan = HammerInvoke(HammerType("ZoneBlueprintCommands"), "CreateLoadPlan", file, Vector3.zero, Quaternion.identity);
+                var entries = plan.GetType().GetProperty("Entries").GetValue(plan);
+                var worldPreview = worldRoot.AddComponent(previewType);
+                var ready = new HashSet<int>(Enumerable.Range(0, 16));
+                HammerInvoke(worldPreview, "Initialize", entries, ready, Color.white, new HashSet<int>());
+                Check(Indices(worldRoot) == 16 * 12 && Visible(worldRoot).Count(f => f.name == "HomesteadPlanBatch") == 2 &&
+                    Visible(worldRoot).Count(f => f.GetComponent<Renderer>().sharedMaterials.Contains(second)) == 5,
+                    "world rock batches retain the unmerged tail and both material slots");
+                HammerInvoke(worldPreview, "SetReady", ready, new HashSet<int>(Enumerable.Range(0, 5)));
+                Check(Indices(worldRoot) == 11 * 12 && Visible(worldRoot).All(f => f.sharedMesh == twoSlots),
+                    "partial construction restores remaining individual rocks below the merge threshold");
+            }
+            finally { Destroy(worldRoot); }
             Check(runtimeErrors == 0, "held preview checks log no Unity errors or exceptions");
         }
         finally

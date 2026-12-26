@@ -137,6 +137,7 @@ internal static class ZoneBlueprintCommands
         Player player,
         Vector3 anchor,
         Quaternion anchorRotation,
+        Vector3 chestPosition,
         Dictionary<string, int> depositedMaterials,
         BlueprintBuildCostPolicy costPolicy,
         long creatorId,
@@ -197,7 +198,8 @@ internal static class ZoneBlueprintCommands
         if (!debugBypass)
         {
             string accessReason = "";
-            yield return ValidateBuildAccessWithoutInventoryAsync(player, plan.Entries, costPolicy.NoBuildCost, value => accessReason = value);
+            yield return ValidateBuildAccessWithoutInventoryAsync(player, plan.Entries, costPolicy.NoBuildCost,
+                chestPosition, value => accessReason = value);
             if (!canContinue())
             {
                 onComplete(HomesteadCommandResult.Fail(HomesteadLocalization.Text("hs_blueprint_confirmation_incomplete")));
@@ -480,8 +482,7 @@ internal static class ZoneBlueprintCommands
         }
 
         int prefab = zdo.GetPrefab();
-        return prefab == ZoneBlueprintPlanChestPrefab.PrefabHash ||
-               ZoneBlueprintStoreChestPrefab.IsStorePrefab(prefab);
+        return prefab == ZoneBlueprintPlanChestPrefab.PrefabHash;
     }
 
     internal static bool IsHomesteadBlueprintChestPrefab(GameObject? prefab)
@@ -492,8 +493,7 @@ internal static class ZoneBlueprintCommands
         }
 
         string prefabName = Utils.GetPrefabName(prefab);
-        return string.Equals(prefabName, ZoneBlueprintPlanChestPrefab.PrefabName, StringComparison.OrdinalIgnoreCase) ||
-               ZoneBlueprintStoreChestPrefab.IsStorePrefabName(prefabName);
+        return string.Equals(prefabName, ZoneBlueprintPlanChestPrefab.PrefabName, StringComparison.OrdinalIgnoreCase);
     }
 
     internal static ZoneBlueprintFile CaptureBlueprintFromZdos(
@@ -750,24 +750,41 @@ internal static class ZoneBlueprintCommands
 
     internal static Vector3 GetPlanChestPosition(ZoneBlueprintFile blueprint, Vector3 anchor, Quaternion anchorRotation, Quaternion chestRotation)
     {
-        if (blueprint.Entries.Count == 0)
-        {
-            return anchor;
-        }
+        return ResolvePlanChestPosition(anchor, GetPlanChestOffset(blueprint, anchorRotation, chestRotation));
+    }
 
+    internal static List<Vector3> GetPreviewChestPoints(ZoneBlueprintFile blueprint)
+    {
+        var points = new List<Vector3>(blueprint.Entries.Count);
+        foreach (ZoneBlueprintEntry entry in blueprint.Entries)
+            if (IsLoadableBlueprintEntry(entry)) points.Add(FromVector(entry.LocalPos));
+        return points;
+    }
+
+    internal static Vector3? GetPlanChestOffset(ZoneBlueprintFile blueprint, Quaternion anchorRotation, Quaternion chestRotation,
+        List<Vector3>? previewPoints = null)
+    {
         Quaternion inverseChestRotation = Quaternion.Inverse(chestRotation);
         bool hasPosition = false;
         float minX = 0f;
         float maxX = 0f;
         float minZ = 0f;
-        foreach (ZoneBlueprintEntry entry in blueprint.Entries)
+        int count = previewPoints?.Count ?? blueprint.Entries.Count;
+        for (int i = 0; i < count; i++)
         {
-            if (!IsLoadableBlueprintEntry(entry))
+            Vector3 point;
+            if (previewPoints != null)
             {
-                continue;
+                point = previewPoints[i];
+            }
+            else
+            {
+                ZoneBlueprintEntry entry = blueprint.Entries[i];
+                if (!IsLoadableBlueprintEntry(entry)) continue;
+                point = FromVector(entry.LocalPos);
             }
 
-            Vector3 position = inverseChestRotation * (anchorRotation * FromVector(entry.LocalPos));
+            Vector3 position = inverseChestRotation * (anchorRotation * point);
             if (!hasPosition)
             {
                 minX = maxX = position.x;
@@ -795,11 +812,17 @@ internal static class ZoneBlueprintCommands
 
         if (!hasPosition)
         {
-            return anchor;
+            return null;
         }
 
         Vector3 local = new((minX + maxX) * 0.5f, 0f, minZ - 2.5f);
-        Vector3 world = anchor + chestRotation * local;
+        return chestRotation * local;
+    }
+
+    internal static Vector3 ResolvePlanChestPosition(Vector3 anchor, Vector3? offset)
+    {
+        if (!offset.HasValue) return anchor;
+        Vector3 world = anchor + offset.Value;
         world.y = HomesteadTerrainSupport.SampleGroundY(world.x, world.z, anchor.y);
         return world;
     }
@@ -809,8 +832,9 @@ internal static class ZoneBlueprintCommands
         List<BlueprintLoadEntry> entries = [];
         List<Vector3> positions = [];
 
-        foreach (ZoneBlueprintEntry entry in blueprint.Entries)
+        for (int index = 0; index < blueprint.Entries.Count; index++)
         {
+            ZoneBlueprintEntry entry = blueprint.Entries[index];
             if (!TryCreateLoadEntry(blueprint, entry, anchor, anchorRotation, out BlueprintLoadEntry? loadEntry, out string error))
             {
                 throw new InvalidOperationException(error);
@@ -821,6 +845,7 @@ internal static class ZoneBlueprintCommands
                 continue;
             }
 
+            loadEntry.SourceIndex = index;
             entries.Add(loadEntry);
             positions.Add(loadEntry.Position);
         }
@@ -1249,31 +1274,7 @@ internal static class ZoneBlueprintCommands
                 return false;
             }
 
-            int prefabHash = StringExtensionMethods.GetStableHashCode(item.Prefab.name);
-            zdo = ZDOMan.instance.CreateNewZDO(item.Position, prefabHash);
-            if (zdo == null)
-            {
-                failure = $"Could not initialize '{item.Entry.Prefab}'.";
-                return false;
-            }
-
-            zdo.SetPrefab(prefabHash);
-            zdo.SetRotation(item.Rotation);
-
-            ZNetView prefabView = item.Prefab.GetComponent<ZNetView>();
-            if (prefabView != null)
-            {
-                zdo.Persistent = prefabView.m_persistent;
-                zdo.Distant = prefabView.m_distant;
-                zdo.Type = prefabView.m_type;
-            }
-
-            zdo.Set(ZDOVars.s_scaleHash, item.Scale);
-            ApplyBlueprintText(item, zdo);
-            zdo.Set(ZDOVars.s_creator, playerId);
-            zdo.Set(ZDOVars.s_creatorName, playerName);
-            if (creatorPlatformIndex >= 0) zdo.Set(ZDOVars.s_creatorIndex, creatorPlatformIndex);
-            zdo.Set(BlueprintPlacedHash, true);
+            CreatePieceZdo(item, playerId, playerName, creatorPlatformIndex, out zdo);
             GameObject spawned = ZNetScene.instance.CreateObject(zdo);
             if (!spawned)
             {
@@ -1288,6 +1289,30 @@ internal static class ZoneBlueprintCommands
             failure = ex.Message;
             return false;
         }
+    }
+
+    // Assign the output before initializing fields so a failed initialization can be rolled back.
+    internal static void CreatePieceZdo(BlueprintLoadEntry item, long playerId, string playerName,
+        int creatorPlatformIndex, out ZDO zdo)
+    {
+        int prefabHash = StringExtensionMethods.GetStableHashCode(item.Prefab.name);
+        zdo = ZDOMan.instance.CreateNewZDO(item.Position, prefabHash)
+            ?? throw new InvalidOperationException($"Could not initialize '{item.Entry.Prefab}'.");
+        zdo.SetPrefab(prefabHash);
+        zdo.SetRotation(item.Rotation);
+        ZNetView prefabView = item.Prefab.GetComponent<ZNetView>();
+        if (prefabView != null)
+        {
+            zdo.Persistent = prefabView.m_persistent;
+            zdo.Distant = prefabView.m_distant;
+            zdo.Type = prefabView.m_type;
+        }
+        zdo.Set(ZDOVars.s_scaleHash, item.Scale);
+        ApplyBlueprintText(item, zdo);
+        zdo.Set(ZDOVars.s_creator, playerId);
+        zdo.Set(ZDOVars.s_creatorName, playerName);
+        if (creatorPlatformIndex >= 0) zdo.Set(ZDOVars.s_creatorIndex, creatorPlatformIndex);
+        zdo.Set(BlueprintPlacedHash, true);
     }
 
     private static int RollbackSpawnedPlan(SpawnPlanResult result)
@@ -1381,37 +1406,54 @@ internal static class ZoneBlueprintCommands
         onComplete(requirements.Values.OrderBy(requirement => requirement.ItemName, StringComparer.Ordinal).ToList());
     }
 
-    private static IEnumerator ValidateBuildAccessWithoutInventoryAsync(Player player, IEnumerable<BlueprintLoadEntry> entries, bool skipKnowledgeAndStations, Action<string> onComplete)
+    internal static bool HasBuildStation(string name, Vector3 chestPosition) =>
+        ZoneSystem.instance.GetGlobalKey(GlobalKeys.NoWorkbench) ||
+        ZoneBuildCameraStationRangePatch.CoversPoint(name, chestPosition);
+
+    internal static string BuildAccessError(Player player, BlueprintLoadEntry entry, bool skipKnowledgeAndStations,
+        Vector3 chestPosition, HashSet<string> checkedStations)
+    {
+        Piece piece = entry.Prefab.GetComponent<Piece>();
+        if (piece != null)
+        {
+            // IsKnown also checks DLC ownership. Preserve that condition when
+            // Hammer mode skips only recipe discovery and crafting stations.
+            if (skipKnowledgeAndStations && !string.IsNullOrEmpty(piece.m_dlc) &&
+                (DLCMan.instance == null || !DLCMan.instance.IsDLCInstalled(piece.m_dlc)))
+            {
+                return HomesteadLocalization.Format("hs_blueprint_missing_dlc", entry.Entry.Prefab);
+            }
+
+            if (!skipKnowledgeAndStations && !player.HaveRequirements(piece, Player.RequirementMode.IsKnown))
+            {
+                return HomesteadLocalization.Format("hs_blueprint_missing_known_station_or_materials", entry.Entry.Prefab);
+            }
+
+            // Optional supported pieces can be skipped. Only cache successful checks.
+            if (!skipKnowledgeAndStations && piece.m_craftingStation != null &&
+                !checkedStations.Contains(piece.m_craftingStation.m_name))
+            {
+                if (!HasBuildStation(piece.m_craftingStation.m_name, chestPosition))
+                    return HomesteadLocalization.Format("hs_blueprint_missing_crafting_station", entry.Entry.Prefab);
+                checkedStations.Add(piece.m_craftingStation.m_name);
+            }
+        }
+        return "";
+    }
+
+    private static IEnumerator ValidateBuildAccessWithoutInventoryAsync(Player player, IEnumerable<BlueprintLoadEntry> entries,
+        bool skipKnowledgeAndStations, Vector3 chestPosition, Action<string> onComplete)
     {
         int processedSinceYield = 0;
+        HashSet<string> checkedStations = new(StringComparer.Ordinal);
 
         foreach (BlueprintLoadEntry entry in entries)
         {
-            Piece piece = entry.Prefab.GetComponent<Piece>();
-            if (piece != null)
+            string error = BuildAccessError(player, entry, skipKnowledgeAndStations, chestPosition, checkedStations);
+            if (error.Length > 0)
             {
-                // IsKnown also checks DLC ownership. Preserve that condition when
-                // Hammer mode skips only recipe discovery and crafting stations.
-                if (skipKnowledgeAndStations && !string.IsNullOrEmpty(piece.m_dlc) &&
-                    (DLCMan.instance == null || !DLCMan.instance.IsDLCInstalled(piece.m_dlc)))
-                {
-                    onComplete(HomesteadLocalization.Format("hs_blueprint_missing_dlc", entry.Entry.Prefab));
-                    yield break;
-                }
-
-                if (!skipKnowledgeAndStations && !player.HaveRequirements(piece, Player.RequirementMode.IsKnown))
-                {
-                    onComplete(HomesteadLocalization.Format("hs_blueprint_missing_known_station_or_materials", entry.Entry.Prefab));
-                    yield break;
-                }
-
-                if (!skipKnowledgeAndStations && piece.m_craftingStation != null &&
-                    !CraftingStation.HaveBuildStationInRange(piece.m_craftingStation.m_name, player.transform.position) &&
-                    !ZoneSystem.instance.GetGlobalKey(GlobalKeys.NoWorkbench))
-                {
-                    onComplete(HomesteadLocalization.Format("hs_blueprint_missing_crafting_station", entry.Entry.Prefab));
-                    yield break;
-                }
+                onComplete(error);
+                yield break;
             }
 
             processedSinceYield++;
@@ -1864,6 +1906,8 @@ internal static class ZoneBlueprintCommands
 
     internal sealed class BlueprintLoadEntry
     {
+        // Original file ordinal, independent of missing/unloadable prefabs on this peer.
+        internal int SourceIndex { get; set; }
         public BlueprintLoadEntry(ZoneBlueprintEntry entry, GameObject prefab, Vector3 position, Quaternion rotation, Vector3 scale)
         {
             Entry = entry;

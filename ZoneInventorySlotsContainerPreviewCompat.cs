@@ -1,68 +1,48 @@
-using System;
 using System.Reflection;
 using BepInEx.Bootstrap;
 using HarmonyLib;
+using UnityEngine;
 
 namespace Homestead;
 
-[HarmonyPatch]
-internal static class ZoneInventorySlotsContainerPreviewCompat
+internal sealed partial class ZoneBlueprintPlanAnchor
 {
-    private const string PluginGuid = "sighsorry.InventorySlots";
-    private const string PluginTypeName = "InventorySlots.InventorySlotsPlugin";
-    private static Type? _pluginType;
-    private static bool _resolved;
+    private int _inventoryPreviewFrame = -2;
 
-    private static bool Prepare()
+    [HarmonyPatch]
+    private static class InventorySlotsContainerPreviewPatch
     {
-        return TryGetInventorySlotsPluginType(out _);
-    }
+        private static MethodInfo? _target;
 
-    private static MethodBase? TargetMethod()
-    {
-        return TryGetInventorySlotsPluginType(out Type type)
-            ? AccessTools.Method(
-                type,
-                "TryGetContainerPreviewTarget",
-                [typeof(Player), typeof(Container).MakeByRefType(), typeof(Inventory).MakeByRefType()])
-            : null;
-    }
-
-    private static void Postfix(ref bool __result, ref Container? container, ref Inventory? inventory)
-    {
-        if (!__result || container == null)
+        private static bool Prepare()
         {
-            return;
+            if (!Chainloader.PluginInfos.TryGetValue("sighsorry.InventorySlots", out var plugin) || !plugin.Instance)
+                return false;
+
+            var type = plugin.Instance.GetType();
+            _target = AccessTools.DeclaredMethod(type, "RenderContainerPreview", [typeof(InventoryGui)]);
+            const BindingFlags fields = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
+            if (_target is { IsStatic: true } && _target.ReturnType == typeof(void) &&
+                type.GetField("_containerPreviewActive", fields)?.FieldType == typeof(bool) &&
+                type.GetField("_containerPreviewTarget", fields)?.FieldType == typeof(Container)) return true;
+
+            HomesteadPlugin.HomesteadLogger.LogWarning("Unsupported InventorySlots preview. Using the Homestead material hover.");
+            return false;
         }
 
-        if (ZoneContentsWithinBlueprintChestPreview.ShouldBlockContainerPreview(container))
-        {
-            __result = false;
-            inventory = null;
-            return;
-        }
+        private static MethodBase TargetMethod() => _target!;
 
-        if (ZoneContentsWithinBlueprintChestPreview.TryCreateContainerPreviewInventory(container, out Inventory preview))
+        // Follow the panel that InventorySlots actually rendered, including its close delay.
+        // Only decorate the grid. InventorySlots owns access, the real inventory and input.
+        private static void Postfix(InventoryGui __0, bool ____containerPreviewActive, Container? ____containerPreviewTarget)
         {
-            inventory = preview;
-        }
-    }
+            if (!____containerPreviewActive || !__0 || !__0.ContainerGrid ||
+                !TryGetAnchor(____containerPreviewTarget, out var anchor) ||
+                !anchor.DrawRequirementOverlay(__0.ContainerGrid, preview: true)) return;
 
-    private static bool TryGetInventorySlotsPluginType(out Type type)
-    {
-        if (_resolved)
-        {
-            type = _pluginType!;
-            return type != null;
+            anchor._inventoryPreviewFrame = Time.frameCount;
+            if (_materialHover && _materialHover!.gameObject.activeSelf)
+                _materialHover.gameObject.SetActive(false);
         }
-
-        _resolved = true;
-        if (Chainloader.PluginInfos.TryGetValue(PluginGuid, out var pluginInfo))
-        {
-            _pluginType = pluginInfo.Instance?.GetType().Assembly.GetType(PluginTypeName, throwOnError: false);
-        }
-
-        type = _pluginType!;
-        return type != null;
     }
 }

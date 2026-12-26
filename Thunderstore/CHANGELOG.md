@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.0.0
+
+**Before updating from 1.x**, finish pending purchases and recover items from Price Barrels, Purchase Chests and Payout Chests. Dismantle Purchase Chests to reclaim deposits. These three store containers no longer load in 2.0. Back up your world and Homestead data, then update the server and all clients together. Keep the backup for downgrades, since 1.4.1 cannot read the new store transaction format.
+
+### Build in stages
+
+- Add materials and close the Blueprint Chest to build supported pieces from the ground up in 2 m bands. Missing supplies or crafting stations no longer block unrelated pieces. Station range is measured at the chest. Placing a missing station nearby can restart construction.
+- Press `Alt + E` to collect missing materials and build with support checks. CraftFrom or AzuCraftyBoxes can supply nearby items. Opening the chest no longer pulls items, and the AzuCraftyBoxes Pull Mode setting has been removed.
+- Press `Alt + E` when the chest already holds all remaining materials to finish without a support check. Required stations still apply. Unsupported pieces can collapse. Replace broken pieces by hand.
+- The new chest has a sliding lid and its own sounds and effects. Add, split or take back unused materials in normal stacks. Counts show deposited and required amounts, with the largest shortages first. The order stays fixed while the chest is open.
+- Hover to see missing materials in five columns. Adjust the rows and icon size in the client settings. InventorySlots takes over while its container preview is visible.
+
+### Trade and organize blueprints
+
+- Choose **Sell** in the Blueprint Store, pick a plan from the hammer grid and set its price. This replaces `Alt`-click listing and removes the Blueprint Store List Modifier Key setting.
+- Preview and buy plans or withdraw earnings directly in the store. Payments come from your inventory. Reconnect to the same world with the same character to resume an interrupted transfer.
+- Area Save lets you move and inspect a selection before naming it. Click again to open the save panel. Press `Esc` to return to the preview without losing the draft name.
+- Drag thumbnails to reorder plans. The folder button opens the Blueprints folder directly. Edit `BlueprintOrder.json` to change the order or delete it to restore filename order without restarting.
+- Previews skip duplicate detail levels and can merge more stone meshes. The hammer preview reuses chest position calculations. New configs use `0.4` for Preview Ghost Alpha. Existing values are preserved.
+
 ## 1.4.1
 
 - Hold `Alt` and scroll up or down to cycle through larger or smaller rotation steps while placing a piece or blueprint. The list wraps both ways. Changing the step keeps the preview in place and preserves its rotation.

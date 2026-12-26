@@ -82,92 +82,6 @@ internal static class ZoneBlueprintStoreListingAction
         return true;
     }
 
-    public static ZoneBlueprintStoreRpcEnvelope ExecutePriceChest(ZoneBlueprintStorePriceChestRequest request, Player? player, long sender)
-    {
-        ZoneBlueprintStoreRpcEnvelope FailPrice(string message)
-        {
-            return ZoneBlueprintStoreRpcTransport.CreateEnvelope(ZoneBlueprintStoreRpcType.PriceChest, new ZoneBlueprintStorePriceChestResponse
-            {
-                Success = false,
-                Message = message,
-                Name = request.Name
-            });
-        }
-
-        if (!ZoneBlueprintStoreAccess.TryResolveRequester(player, sender, out long sellerPlayerId, out string sellerName, out Vector3 position, out Quaternion rotation, out string reason))
-        {
-            return FailPrice(reason);
-        }
-
-        string sellerPlatformId = ZoneBlueprintStoreAccess.ResolveRequesterPlatformId(player, sender, sellerPlayerId);
-        if (!TryNormalizeListingName(request.Name, out string name, out reason))
-        {
-            return FailPrice(reason);
-        }
-
-        if (!TryCreateUploadedListingDraft(name, request.IconPngBase64, request, sellerPlayerId, sellerPlatformId, out UploadedListingDraft draft, out reason))
-        {
-            return FailPrice(reason);
-        }
-
-        Vector3 chestPosition;
-        Quaternion chestRotation = rotation;
-        Vector3 previewAnchor = position;
-        Quaternion previewRotation = rotation;
-        if (!ZoneBlueprintStorePlacement.TryReadOptionalStoreChestTarget(request.Target, position, rotation, out bool hasTarget, out Vector3 targetPosition, out Quaternion targetRotation, out reason))
-        {
-            ZoneBlueprintStoreDraftRepository.DeleteFile(draft.BlueprintFile);
-            return FailPrice(reason);
-        }
-
-        if (hasTarget)
-        {
-            chestPosition = targetPosition;
-            chestRotation = targetRotation;
-            previewAnchor = targetPosition;
-            previewRotation = targetRotation;
-        }
-        else
-        {
-            chestPosition = position + rotation * new Vector3(0f, 0f, 2.2f);
-            chestPosition.y = HomesteadTerrainSupport.SampleGroundY(chestPosition.x, chestPosition.z, chestPosition.y);
-        }
-
-        if (!ZoneBlueprintStorePlacement.TryReadOptionalStorePreviewAnchor(request.PreviewAnchor, position, previewAnchor, previewRotation, out previewAnchor, out previewRotation, out reason))
-        {
-            ZoneBlueprintStoreDraftRepository.DeleteFile(draft.BlueprintFile);
-            return FailPrice(reason);
-        }
-
-        HomesteadCommandResult result = ZoneBlueprintStoreChestPrefab.PlacePriceChest(
-            draft.ListingId,
-            draft.Name,
-            draft.BlueprintFile,
-            draft.IconPngBase64,
-            draft.EntryCount,
-            sellerPlayerId,
-            sellerName,
-            sellerPlatformId,
-            chestPosition,
-            chestRotation,
-            previewAnchor,
-            previewRotation,
-            sender);
-        if (!result.Success)
-        {
-            ZoneBlueprintStoreDraftRepository.DeleteFile(draft.BlueprintFile);
-        }
-
-        return ZoneBlueprintStoreRpcTransport.CreateEnvelope(ZoneBlueprintStoreRpcType.PriceChest, new ZoneBlueprintStorePriceChestResponse
-        {
-            Success = result.Success,
-            Message = result.Message,
-            ListingId = draft.ListingId,
-            Name = draft.Name,
-            Chest = result.Success ? ZoneTransformPayload.From(chestPosition, chestRotation) : null
-        });
-    }
-
     public static ZoneBlueprintStoreRpcEnvelope ExecutePublish(ZoneBlueprintStorePublishRequest request, Player? player, long sender)
     {
         if (!ZoneBlueprintStoreAccess.TryResolveRequester(player, sender, out long sellerPlayerId, out string sellerName, out _, out _, out string reason))
@@ -176,6 +90,12 @@ internal static class ZoneBlueprintStoreListingAction
         }
 
         string sellerPlatformId = ZoneBlueprintStoreAccess.ResolveRequesterPlatformId(player, sender, sellerPlayerId);
+        if (!Guid.TryParseExact(request.RequestId, "N", out _))
+            return ZoneBlueprintStoreDtos.Fail(ZoneBlueprintStoreRpcType.Publish, HomesteadLocalization.Text("hs_store_blueprint_name_required"));
+        if (ZoneBlueprintStoreDraftRepository.LoadActiveCatalog().Listings.Any(l =>
+            l.SellerPlayerId == sellerPlayerId && l.PublishId == request.RequestId))
+            return ZoneBlueprintStoreDtos.Status(ZoneBlueprintStoreRpcType.Publish, true, "");
+
         if (!TryNormalizeListingName(request.Name, out string name, out reason))
         {
             return ZoneBlueprintStoreDtos.Fail(ZoneBlueprintStoreRpcType.Publish, reason);
@@ -187,9 +107,9 @@ internal static class ZoneBlueprintStoreListingAction
             return ZoneBlueprintStoreDtos.Fail(ZoneBlueprintStoreRpcType.Publish, HomesteadLocalization.Text("hs_store_price_required"));
         }
 
-        if (priceItems.Count > ZoneBlueprintStoreChest.MaxPriceItemTypes)
+        if (priceItems.Count > ZoneBlueprintStorePrices.MaxPriceItemTypes)
         {
-            return ZoneBlueprintStoreDtos.Fail(ZoneBlueprintStoreRpcType.Publish, HomesteadLocalization.Format("hs_store_price_too_many_types", ZoneBlueprintStoreChest.MaxPriceItemTypes));
+            return ZoneBlueprintStoreDtos.Fail(ZoneBlueprintStoreRpcType.Publish, HomesteadLocalization.Format("hs_store_price_too_many_types", ZoneBlueprintStorePrices.MaxPriceItemTypes));
         }
 
         if (!ZoneBlueprintStorePrices.TryValidatePriceItems(priceItems, out priceItems, out string priceReason))
@@ -206,6 +126,7 @@ internal static class ZoneBlueprintStoreListingAction
         DateTime utcNow = DateTime.UtcNow;
         ZoneBlueprintStoreListing listing = new()
         {
+            PublishId = request.RequestId,
             ListingId = draft.ListingId,
             Name = draft.Name,
             SellerName = sellerName,
@@ -233,178 +154,6 @@ internal static class ZoneBlueprintStoreListingAction
         ZoneBlueprintStoreNotifications.PushNotification(notification);
 
         return ZoneBlueprintStoreDtos.Status(ZoneBlueprintStoreRpcType.Publish, true, HomesteadLocalization.Format("hs_store_listed", draft.Name, ZoneBlueprintStorePrices.FormatPrice(priceItems)));
-    }
-
-    public static ZoneBlueprintStoreRpcEnvelope ExecuteConfirmListingResponse(ZoneBlueprintStoreConfirmListingRequest request, Player? player, long sender)
-    {
-        if (!ZoneBlueprintStoreAccess.TryResolveRequester(player, sender, out long sellerPlayerId, out _, out _, out _, out string reason))
-        {
-            return ZoneBlueprintStoreRpcTransport.CreateEnvelope(ZoneBlueprintStoreRpcType.ConfirmListing, new ZoneBlueprintStoreConfirmListingResponse { Success = false, Message = reason, ListingId = request.ListingId });
-        }
-
-        HomesteadCommandResult result = ExecuteConfirmListing(request.ListingId, ZoneBlueprintStoreAccess.ResolveRequesterActor(player, sender, sellerPlayerId), sender, directChest: null, overridePriceItems: request.PriceItems);
-        return ZoneBlueprintStoreRpcTransport.CreateEnvelope(ZoneBlueprintStoreRpcType.ConfirmListing, new ZoneBlueprintStoreConfirmListingResponse
-        {
-            Success = result.Success,
-            Message = result.Message,
-            ListingId = request.ListingId
-        });
-    }
-
-    public static HomesteadCommandResult ExecuteConfirmListing(
-        string listingId,
-        ZoneBlueprintStoreActor seller,
-        long targetPeer,
-        ZoneBlueprintStoreChest? directChest,
-        IReadOnlyList<ZoneBlueprintStorePriceItem>? overridePriceItems = null)
-    {
-        ZoneBlueprintStoreChest? chest = directChest ?? ZoneBlueprintStoreChestRegistry.FindPriceChest(listingId, seller);
-        ZDO? fallbackChestZdo = null;
-        if (chest == null && !ZoneBlueprintStoreChestRegistry.TryFindPriceChestZdo(listingId, seller, out fallbackChestZdo))
-        {
-            return HomesteadCommandResult.Fail(HomesteadLocalization.Text("hs_store_listing_chest_missing_nearby"));
-        }
-
-        bool draftReady = chest != null
-            ? chest.TryReadListingDraft(out string name, out string sellerName, out string blueprintFile, out int entryCount, out string reason)
-            : ZoneBlueprintStoreChest.TryReadListingDraft(fallbackChestZdo, out name, out sellerName, out blueprintFile, out entryCount, out reason);
-        if (!draftReady)
-        {
-            return HomesteadCommandResult.Fail(reason);
-        }
-
-        List<ZoneBlueprintStorePriceItem> priceItems = overridePriceItems != null && overridePriceItems.Count > 0
-            ? ZoneBlueprintStorePrices.NormalizePriceItems(overridePriceItems)
-            : chest != null ? chest.ReadPriceItems() : [];
-        if (priceItems.Count == 0)
-        {
-            return HomesteadCommandResult.Fail(HomesteadLocalization.Text("hs_store_price_required"));
-        }
-
-        if (!ZoneBlueprintStorePrices.TryValidatePriceItems(priceItems, out priceItems, out string priceReason))
-        {
-            return HomesteadCommandResult.Fail(priceReason);
-        }
-
-        if (!ZoneBlueprintStoreDraftRepository.TryLoadBlueprintFile(blueprintFile, out _, out _))
-        {
-            return HomesteadCommandResult.Fail(HomesteadLocalization.Text("hs_store_draft_file_missing"));
-        }
-
-        ZoneBlueprintStoreCatalog catalog = ZoneBlueprintStoreDraftRepository.LoadActiveCatalog();
-        if (catalog.Listings.Any(item => item.ListingId == listingId))
-        {
-            return HomesteadCommandResult.Fail(HomesteadLocalization.Text("hs_store_already_listed"));
-        }
-
-        string sellerPlatformId = seller.PlatformId;
-        if (!ZoneBlueprintStoreAccess.CheckStoreListingLimit(catalog, sellerPlatformId, out string limitReason))
-        {
-            return HomesteadCommandResult.Fail(limitReason);
-        }
-
-        DateTime utcNow = DateTime.UtcNow;
-        string successMessage = HomesteadLocalization.Format(
-            "hs_store_listed",
-            name,
-            ZoneBlueprintStorePrices.FormatPrice(priceItems));
-        ZoneBlueprintStoreListing listing = new()
-        {
-            ListingId = listingId,
-            Name = name,
-            SellerName = sellerName,
-            SellerPlayerId = seller.PlayerId,
-            SellerPlatformId = sellerPlatformId,
-            CreatedAt = HomesteadTimestamp.Format(utcNow),
-            ExpiresAt = GetListingExpiryAt(utcNow),
-            PriceItems = priceItems,
-            EntryCount = entryCount,
-            BlueprintFile = blueprintFile,
-            IconPngBase64 = chest != null ? chest.GetIconPngBase64() : ZoneBlueprintStoreChest.GetIconPngBase64(fallbackChestZdo),
-            Active = true
-        };
-        catalog.Listings.Add(listing);
-        ZoneBlueprintStoreNotification notification = ZoneBlueprintStoreNotifications.AddPublicNewListingNotification(catalog, sellerName, listing);
-        if (!ZoneBlueprintStoreDraftRepository.TrySaveCatalogImmediate(catalog, out string saveReason))
-        {
-            catalog.Listings.Remove(listing);
-            catalog.Notifications.Remove(notification);
-            ZoneBlueprintStoreDraftRepository.SaveCatalog(catalog);
-            return HomesteadCommandResult.Fail(saveReason);
-        }
-
-        ZoneBlueprintStoreNotifications.PushNotification(notification);
-
-        if (chest != null)
-        {
-            try
-            {
-                chest.MarkConfirmed();
-            }
-            catch (Exception ex)
-            {
-                HomesteadPlugin.HomesteadLogger.LogWarning(
-                    $"Blueprint listing was committed, but its chest marker could not be updated: {ex.Message}");
-            }
-
-            try
-            {
-                chest.ReleaseDraftFileOwnership();
-            }
-            catch (Exception ex)
-            {
-                HomesteadPlugin.HomesteadLogger.LogWarning(
-                    $"Blueprint listing was committed, but its draft ownership marker could not be cleared: {ex.Message}");
-            }
-
-            try
-            {
-                chest.DropAllContents();
-            }
-            catch (Exception ex)
-            {
-                HomesteadPlugin.HomesteadLogger.LogWarning(
-                    $"Blueprint listing was committed, but its chest contents could not be returned: {ex}");
-            }
-
-            try
-            {
-                chest.DestroyChest();
-            }
-            catch (Exception ex)
-            {
-                HomesteadPlugin.HomesteadLogger.LogWarning(
-                    $"Blueprint listing was committed, but its chest could not be removed: {ex}");
-            }
-        }
-        else
-        {
-            try
-            {
-                ZoneBlueprintStoreChest.MarkConfirmed(fallbackChestZdo);
-            }
-            catch (Exception ex)
-            {
-                HomesteadPlugin.HomesteadLogger.LogWarning(
-                    $"Blueprint listing was committed, but its unloaded chest marker could not be updated: {ex.Message}");
-            }
-
-            try
-            {
-                if (fallbackChestZdo != null)
-                {
-                    SavedZdoHelper.Destroy(fallbackChestZdo);
-                    SavedZdoHelper.FlushDestroyed();
-                }
-            }
-            catch (Exception ex)
-            {
-                HomesteadPlugin.HomesteadLogger.LogWarning(
-                    $"Blueprint listing was committed, but its unloaded chest cleanup failed: {ex}");
-            }
-        }
-
-        return HomesteadCommandResult.Ok(successMessage);
     }
 
     public static ZoneBlueprintStoreRpcEnvelope ExecuteDelist(ZoneBlueprintStoreDelistRequest request, Player? player, long sender)

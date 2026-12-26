@@ -17,12 +17,19 @@ internal static class ZoneBlueprintDirectoryWatcher
     private static string _watcherPath = "";
     private static float _nextCheckAt;
     private static volatile bool _changePending;
+    private static volatile bool _orderChanged;
     private static volatile bool _watcherFaulted;
     private static bool _rescanAfterWatcherReconnect;
 
-    public static void Update(Action<IReadOnlyList<string>, IReadOnlyList<string>> applyChanges)
+    public static void Update(Action<IReadOnlyList<string>, IReadOnlyList<string>> applyChanges, Action orderChanged)
     {
         Ensure();
+        if (_orderChanged)
+        {
+            _orderChanged = false;
+            orderChanged();
+        }
+
         if (TryConsumeChanges(out IReadOnlyList<string> blueprintChanges, out IReadOnlyList<string> iconInvalidations))
         {
             applyChanges(blueprintChanges, iconInvalidations);
@@ -36,6 +43,7 @@ internal static class ZoneBlueprintDirectoryWatcher
             PendingBlueprintChanges.Clear();
             PendingIconInvalidations.Clear();
             _changePending = false;
+            _orderChanged = false;
         }
 
         DisposeWatcher();
@@ -152,6 +160,7 @@ internal static class ZoneBlueprintDirectoryWatcher
 
     private static void QueueFullRescan()
     {
+        _orderChanged = true;
         lock (ChangeLock)
         {
             _changePending = true;
@@ -160,6 +169,7 @@ internal static class ZoneBlueprintDirectoryWatcher
 
     private static void OnDirectoryChanged(object sender, FileSystemEventArgs args)
     {
+        if (IsOrderFile(args.Name)) _orderChanged = true;
         if (IsBlueprintFile(args.FullPath))
         {
             QueueChange(args.FullPath, null);
@@ -168,6 +178,7 @@ internal static class ZoneBlueprintDirectoryWatcher
 
     private static void OnDirectoryRenamed(object sender, RenamedEventArgs args)
     {
+        if (IsOrderFile(args.Name) || IsOrderFile(args.OldName)) _orderChanged = true;
         if (IsBlueprintFile(args.FullPath) || IsBlueprintFile(args.OldFullPath))
         {
             QueueChange(args.FullPath, args.OldFullPath);
@@ -214,6 +225,9 @@ internal static class ZoneBlueprintDirectoryWatcher
             target.Add(file.Substring(0, file.Length - suffix.Length));
         }
     }
+
+    private static bool IsOrderFile(string? name) =>
+        string.Equals(name, HomesteadPlugin.BlueprintOrderFile, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsBlueprintFile(string path)
     {

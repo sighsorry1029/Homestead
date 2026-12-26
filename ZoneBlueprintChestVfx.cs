@@ -8,7 +8,6 @@ namespace Homestead;
 internal static class ZoneBlueprintChestVfx
 {
     internal const string ModePlan = "plan";
-    private const string ModePayoutComplete = "payout_complete";
 
     private const string RpcName = HomesteadPlugin.ModGUID + "_BlueprintChestVfx";
     private const int PayloadVersion = 1;
@@ -75,18 +74,6 @@ internal static class ZoneBlueprintChestVfx
         {
             SendBatch(routedRpc, mode, batch, excludePeer);
         }
-    }
-
-    internal static void BroadcastPayoutComplete(Vector3 position, Quaternion rotation, long excludePeer = 0L)
-    {
-        BroadcastPlace(ModePayoutComplete, new[]
-        {
-            new ZoneBlueprintStoreTransformPayload
-            {
-                Pos = [position.x, position.y, position.z],
-                Rot = [rotation.x, rotation.y, rotation.z, rotation.w]
-            }
-        }, excludePeer);
     }
 
     private static void SendBatch(ZRoutedRpc routedRpc, string mode, IReadOnlyList<ChestVfxTransform> events, long excludePeer)
@@ -167,7 +154,7 @@ internal static class ZoneBlueprintChestVfx
             {
                 Vector3 position = new(package.ReadSingle(), package.ReadSingle(), package.ReadSingle());
                 Quaternion rotation = new(package.ReadSingle(), package.ReadSingle(), package.ReadSingle(), package.ReadSingle());
-                PlayPlaceEffect(mode, position, rotation);
+                ZoneBlueprintPlanChestPrefab.PlayPlaceEffect(position, rotation);
             }
         }
         catch (Exception ex)
@@ -196,31 +183,7 @@ internal static class ZoneBlueprintChestVfx
         return package;
     }
 
-    private static void PlayPlaceEffect(string mode, Vector3 position, Quaternion rotation)
-    {
-        if (string.Equals(mode, ModePayoutComplete, StringComparison.Ordinal))
-        {
-            ZoneBlueprintStoreVisuals.PlayCompletionVfx(position);
-            return;
-        }
-
-        if (string.Equals(mode, ModePlan, StringComparison.Ordinal))
-        {
-            ZoneBlueprintPlanChestPrefab.PlayPlaceEffect(position, rotation);
-            return;
-        }
-
-        ZoneBlueprintStoreChestPrefab.PlayPlaceEffect(mode, position, rotation);
-    }
-
-    private static bool IsKnownMode(string mode)
-    {
-        return string.Equals(mode, ModePlan, StringComparison.Ordinal) ||
-               string.Equals(mode, ModePayoutComplete, StringComparison.Ordinal) ||
-               string.Equals(mode, ZoneBlueprintStoreChest.ModePrice, StringComparison.Ordinal) ||
-               string.Equals(mode, ZoneBlueprintStoreChest.ModePurchase, StringComparison.Ordinal) ||
-               string.Equals(mode, ZoneBlueprintStoreChest.ModePayout, StringComparison.Ordinal);
-    }
+    private static bool IsKnownMode(string mode) => string.Equals(mode, ModePlan, StringComparison.Ordinal);
 
     private readonly struct ChestVfxTransform
     {

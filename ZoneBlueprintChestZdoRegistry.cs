@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using BepInEx.Logging;
 using HarmonyLib;
 
@@ -10,10 +9,7 @@ internal static class ZoneBlueprintChestZdoRegistry
 {
     private static readonly string[] ChestPrefabNames =
     [
-        ZoneBlueprintPlanChestPrefab.PrefabName,
-        ZoneBlueprintStoreChestPrefab.PricePrefabName,
-        ZoneBlueprintStoreChestPrefab.PurchasePrefabName,
-        ZoneBlueprintStoreChestPrefab.PayoutPrefabName
+        ZoneBlueprintPlanChestPrefab.PrefabName
     ];
 
     private static readonly Dictionary<ZDOID, Entry> EntriesById = new();
@@ -77,73 +73,6 @@ internal static class ZoneBlueprintChestZdoRegistry
         }
 
         count = CountByOwnerPlatformId.TryGetValue(ownerPlatformId, out int indexed) ? indexed : 0;
-        return true;
-    }
-
-    public static bool TryGetLiveOwnedDraftFiles(out HashSet<string> files)
-    {
-        files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (!CanIndex)
-        {
-            return false;
-        }
-
-        EnsureInitialized();
-        List<ZDOID>? stale = null;
-        List<Entry>? refreshed = null;
-        foreach (KeyValuePair<ZDOID, Entry> pair in EntriesById)
-        {
-            if (pair.Value.PrefabHash != ZoneBlueprintStoreChestPrefab.PricePrefabHash)
-            {
-                continue;
-            }
-
-            ZDO? zdo = ZDOMan.instance.GetZDO(pair.Key);
-            if (zdo == null || !zdo.IsValid())
-            {
-                stale ??= [];
-                stale.Add(pair.Key);
-                continue;
-            }
-
-            if (!TryBuildEntry(zdo, out Entry current))
-            {
-                stale ??= [];
-                stale.Add(pair.Key);
-                continue;
-            }
-
-            if (!current.Equals(pair.Value))
-            {
-                refreshed ??= [];
-                refreshed.Add(current);
-            }
-
-            if (!string.Equals(zdo.GetString(ZoneBlueprintStoreChest.ModeKey, ""), ZoneBlueprintStoreChest.ModePrice, StringComparison.Ordinal) ||
-                zdo.GetBool(ZoneBlueprintStoreChest.ConfirmedKey, false) ||
-                !zdo.GetBool(ZoneBlueprintStoreChest.DraftOwnedByChestKey, false))
-            {
-                continue;
-            }
-
-            string file = Path.GetFileName(zdo.GetString(ZoneBlueprintStoreChest.BlueprintFileKey, ""));
-            if (!string.IsNullOrWhiteSpace(file))
-            {
-                files.Add(file);
-            }
-        }
-
-        RemoveStale(stale);
-        if (refreshed != null)
-        {
-            foreach (Entry entry in refreshed)
-            {
-                if (EntriesById.TryGetValue(entry.ZdoId, out Entry existing))
-                {
-                    Replace(existing, entry);
-                }
-            }
-        }
         return true;
     }
 
@@ -325,8 +254,7 @@ internal static class ZoneBlueprintChestZdoRegistry
 
     private static bool IsChestPrefab(int prefabHash)
     {
-        return prefabHash == ZoneBlueprintPlanChestPrefab.PrefabHash ||
-               ZoneBlueprintStoreChestPrefab.IsStorePrefab(prefabHash);
+        return prefabHash == ZoneBlueprintPlanChestPrefab.PrefabHash;
     }
 
     private static void AddCounts(Entry entry)

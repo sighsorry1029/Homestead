@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using HarmonyLib;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -14,6 +15,26 @@ internal sealed class HomesteadPrefabs
     private GameObject? _root;
     private static readonly AccessTools.FieldRef<ZNetScene, Dictionary<int, GameObject>> NamedPrefabs =
         AccessTools.FieldRefAccess<ZNetScene, Dictionary<int, GameObject>>("m_namedPrefabs");
+
+    internal static int RegisteredCount(ZNetScene? scene) => scene ? NamedPrefabs(scene!)?.Count ?? 0 : 0;
+
+    internal static AssetBundle LoadBundle(string name)
+    {
+        string target = Application.platform switch
+        {
+            RuntimePlatform.WindowsPlayer or RuntimePlatform.WindowsEditor or RuntimePlatform.WindowsServer => "StandaloneWindows64",
+            RuntimePlatform.OSXPlayer or RuntimePlatform.OSXEditor or RuntimePlatform.OSXServer => "StandaloneOSX",
+            RuntimePlatform.LinuxPlayer or RuntimePlatform.LinuxEditor or RuntimePlatform.LinuxServer => "StandaloneLinux64",
+            _ => throw new NotSupportedException(Application.platform.ToString())
+        };
+        string resource = $"Homestead.{name}.{target}.bundle";
+        using Stream stream = typeof(HomesteadPrefabs).Assembly.GetManifestResourceStream(resource)
+            ?? throw new FileNotFoundException(resource);
+        using MemoryStream bytes = new();
+        stream.CopyTo(bytes);
+        AssetBundle bundle = AssetBundle.LoadFromMemory(bytes.ToArray());
+        return bundle ? bundle : throw new InvalidDataException(resource);
+    }
 
     internal GameObject? GetPrefab(string name)
     {

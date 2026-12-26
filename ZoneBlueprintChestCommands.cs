@@ -27,7 +27,7 @@ internal static class ZoneBlueprintChestCommands
 
         _ = new Terminal.ConsoleCommand(
             ClearCommand,
-            "[dry] - Deletes all Homestead blueprint/build/store chests in the world.",
+            "[dry] - Deletes all Homestead construction chests in the world.",
             HandleClearCommand,
             optionsFetcher: () => ["dry"]);
         RegisterRpcs();
@@ -121,7 +121,7 @@ internal static class ZoneBlueprintChestCommands
         }
 
         List<ZDO> targets = ZDOMan.instance.m_objectsByID.Values
-            .Where(zdo => zdo != null && zdo.IsValid() && TryGetChestKind(zdo, out _))
+            .Where(zdo => zdo != null && zdo.IsValid() && zdo.GetPrefab() == ZoneBlueprintPlanChestPrefab.PrefabHash)
             .ToList();
 
         BlueprintChestCommandResult result = new()
@@ -132,32 +132,7 @@ internal static class ZoneBlueprintChestCommands
 
         foreach (ZDO zdo in targets)
         {
-            if (!TryGetChestKind(zdo, out BlueprintChestKind kind))
-            {
-                continue;
-            }
-
             result.Total++;
-            switch (kind)
-            {
-                case BlueprintChestKind.Build:
-                    result.Build++;
-                    break;
-                case BlueprintChestKind.StorePrice:
-                    result.StorePrice++;
-                    if (!request.DryRun && TryCleanupOwnedDraft(zdo))
-                    {
-                        result.DraftFilesDeleted++;
-                    }
-                    break;
-                case BlueprintChestKind.StorePurchase:
-                    result.StorePurchase++;
-                    break;
-                case BlueprintChestKind.StorePayout:
-                    result.StorePayout++;
-                    break;
-            }
-
             if (!request.DryRun)
             {
                 SavedZdoHelper.Destroy(zdo);
@@ -174,57 +149,10 @@ internal static class ZoneBlueprintChestCommands
         return result;
     }
 
-    private static bool TryGetChestKind(ZDO zdo, out BlueprintChestKind kind)
-    {
-        kind = default;
-        int prefab = zdo.GetPrefab();
-        if (prefab == ZoneBlueprintPlanChestPrefab.PrefabHash)
-        {
-            kind = BlueprintChestKind.Build;
-            return true;
-        }
-
-        if (prefab == ZoneBlueprintStoreChestPrefab.PricePrefabHash)
-        {
-            kind = BlueprintChestKind.StorePrice;
-            return true;
-        }
-
-        if (prefab == ZoneBlueprintStoreChestPrefab.PurchasePrefabHash)
-        {
-            kind = BlueprintChestKind.StorePurchase;
-            return true;
-        }
-
-        if (prefab == ZoneBlueprintStoreChestPrefab.PayoutPrefabHash)
-        {
-            kind = BlueprintChestKind.StorePayout;
-            return true;
-        }
-
-        return false;
-    }
-
-    private static bool TryCleanupOwnedDraft(ZDO zdo)
-    {
-        if (!string.Equals(zdo.GetString(ZoneBlueprintStoreChest.ModeKey, ""), ZoneBlueprintStoreChest.ModePrice, StringComparison.Ordinal) ||
-            zdo.GetBool(ZoneBlueprintStoreChest.ConfirmedKey, false) ||
-            !zdo.GetBool(ZoneBlueprintStoreChest.DraftOwnedByChestKey, false))
-        {
-            return false;
-        }
-
-        string blueprintFile = zdo.GetString(ZoneBlueprintStoreChest.BlueprintFileKey, "");
-        ZoneBlueprintStoreDraftRepository.DeleteFile(blueprintFile);
-        zdo.Set(ZoneBlueprintStoreChest.DraftOwnedByChestKey, false);
-        ZoneBlueprintChestZdoRegistry.Refresh(zdo);
-        return !string.IsNullOrWhiteSpace(blueprintFile);
-    }
-
     private static string BuildMessage(BlueprintChestCommandResult result)
     {
         string verb = result.DryRun ? "Found" : "Deleted";
-        return $"{verb} {result.Total} Homestead blueprint chest(s): build={result.Build}, price={result.StorePrice}, purchase={result.StorePurchase}, payout={result.StorePayout}, draft files deleted={result.DraftFilesDeleted}.";
+        return $"{verb} {result.Total} Homestead construction chest(s).";
     }
 
     private static void EnsureCommandReady()
@@ -255,14 +183,6 @@ internal static class ZoneBlueprintChestCommands
         Player.m_localPlayer?.Message(result.Success ? MessageHud.MessageType.TopLeft : MessageHud.MessageType.Center, message);
     }
 
-    private enum BlueprintChestKind
-    {
-        Build,
-        StorePrice,
-        StorePurchase,
-        StorePayout
-    }
-
     private sealed class BlueprintChestCommandRequest
     {
         public bool DryRun { get; set; }
@@ -274,11 +194,6 @@ internal static class ZoneBlueprintChestCommands
         public bool DryRun { get; set; }
         public int Total { get; set; }
         public int Deleted { get; set; }
-        public int Build { get; set; }
-        public int StorePrice { get; set; }
-        public int StorePurchase { get; set; }
-        public int StorePayout { get; set; }
-        public int DraftFilesDeleted { get; set; }
         public string Message { get; set; } = "";
 
         public static BlueprintChestCommandResult Fail(string message)

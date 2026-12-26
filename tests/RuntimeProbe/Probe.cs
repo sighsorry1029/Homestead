@@ -15,7 +15,6 @@ public sealed partial class Probe : BaseUnityPlugin
     private Assembly mod;
     private string report;
     private bool failed;
-    private GameObject priceChestFixture;
     private Sprite[] uiSpritesBeforeShutdown;
     private UnityEngine.Object borrowedUiFont;
     private const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
@@ -112,13 +111,6 @@ public sealed partial class Probe : BaseUnityPlugin
                 catch (Exception ex) { Fail(ex); yield break; }
                 yield return cfc.Current;
             }
-            IEnumerator handoff = CheckPurchaseHandoff();
-            while (true)
-            {
-                try { if (!handoff.MoveNext()) break; }
-                catch (Exception ex) { Fail(ex); yield break; }
-                yield return handoff.Current;
-            }
             File.AppendAllText(report, "COMPLETE CraftFrom\n");
             Application.Quit();
             yield break;
@@ -212,7 +204,6 @@ public sealed partial class Probe : BaseUnityPlugin
             CheckEyeOriginRecovery();
             CheckPrefabs();
             CheckContents();
-            PriceDraftRestoreChecks.Run(mod, Check);
             if (!headless && !uiOnly) CheckClient();
         }
         catch (Exception ex) { Fail(ex); yield break; }
@@ -248,7 +239,7 @@ public sealed partial class Probe : BaseUnityPlugin
             try
             {
                 CaptureUi(CustomUi.GetComponent<Canvas>().rootCanvas, "price-editor.png");
-                CheckPriceEditorSave();
+                CheckSalePriceRows();
             }
             catch (Exception ex) { Fail(ex); yield break; }
             yield return new WaitForSeconds(1f);
@@ -257,7 +248,6 @@ public sealed partial class Probe : BaseUnityPlugin
                 CaptureUi(CustomUi.GetComponent<Canvas>().rootCanvas, "price-input.png");
                 Call("ZoneBlueprintStorePriceInputUi", "ResetForWorldSession");
                 Check(!(bool)mod.GetType("Homestead.HomesteadUi").GetProperty("InputBlocked", Any).GetValue(null), "price panels release input");
-                priceChestFixture.GetComponent<ZNetView>().Destroy();
                 BeginUiRecreation();
             }
             catch (Exception ex) { Fail(ex); yield break; }
@@ -998,7 +988,7 @@ public sealed partial class Probe : BaseUnityPlugin
             try { CheckGuard("blueprint preview"); }
             finally { Call("ZoneBlueprintPlacementTool", "Deactivate"); }
             object blueprint = Call("ZoneBlueprintFileFormat", "ReadFile", Path.Combine(ProbePaths.Log, "probe.blueprint"));
-            Call("ZoneBlueprintStorePreviewTool", "ActivateListing", "probe", blueprint);
+            Call("ZoneBlueprintStorePreviewTool", "Activate", "probe", blueprint);
             try { CheckGuard("store listing preview while ordinary wall selected"); }
             finally { Call("ZoneBlueprintStorePreviewTool", "DeactivateActive"); }
             Check(!(bool)Call("InfinityHammerCompat", "IsHomesteadToolContext", player), "tool deactivation releases IH command guard");
@@ -1436,12 +1426,9 @@ public sealed partial class Probe : BaseUnityPlugin
 
     private void CheckPrefabs()
     {
-        foreach (string name in new[] { "piece_chest_wood_blueprint", "piece_chest_barrel_blueprint_store_price", "piece_chest_blueprint_store_purchase", "piece_chest_blackmetal_blueprint_store_payout" })
+        const string name = "piece_chest_wood_blueprint";
         {
             GameObject prefab = ZNetScene.instance.GetPrefab(name);
-            // Plan prefab name is discovered from the owning production constant below.
-            if (!prefab && name == "piece_chest_wood_blueprint")
-                prefab = ZNetScene.instance.GetPrefab((string)mod.GetType("Homestead.ZoneBlueprintPlanChestPrefab").GetField("PrefabName", Any).GetRawConstantValue());
             Check(prefab && !prefab.activeInHierarchy && prefab.GetComponent<ZNetView>().GetZDO() == null, "inactive template without ZDO: " + name);
             Piece piece = prefab.GetComponent<Piece>();
             Check(piece && piece.m_craftingStation == null, "workbench-free placement and removal: " + name);
@@ -1553,22 +1540,28 @@ public sealed partial class Probe : BaseUnityPlugin
         CheckTabAccess(build, index);
     }
 
+    private static bool SimulateNonAdmin(ref bool __result)
+    {
+        __result = false;
+        return false;
+    }
+
     private void CheckTabAccess(BuildUi build, int index, int? categoryTag = null)
     {
         Type config = mod.GetType("Homestead.GeneralConfig");
         var setting = (BepInEx.Configuration.ConfigEntryBase)config.GetField("_tabAccess", Any).GetValue(null);
         object previous = setting.BoxedValue;
-        object sync = mod.GetType("Homestead.HomesteadPlugin").GetField("ConfigSync", Any).GetValue(null);
-        FieldInfo source = sync.GetType().GetField("isSourceOfTruth", Any);
-        FieldInfo exempt = sync.GetType().GetField("lockExempt", Any);
-        bool oldSource = (bool)source.GetValue(sync), oldExempt = (bool)exempt.GetValue(null);
+        var patcher = new Harmony("local.homestead.probe.tab-access");
+        var grant = AccessTools.Method(mod.GetType("ValheimAdminAccess.SyncedAdminAccess", true), "IsLocalAdminOrHost");
+        var deny = AccessTools.Method(typeof(Probe), nameof(SimulateNonAdmin));
         var buttons = (System.Collections.IList)AccessTools.Field(typeof(BuildUi), "m_tabButtons").GetValue(build);
         try
         {
             setting.BoxedValue = Enum.Parse(setting.SettingType, "AdminsOnly");
-            source.SetValue(sync, false); exempt.SetValue(null, false);
+            Check((bool)config.GetProperty("CanUseTab", Any).GetValue(null), "host has access in AdminsOnly");
+            patcher.Patch(grant, prefix: new HarmonyMethod(deny));
             Call("ZoneBlueprintHammerTable", "UpdateAccess");
-            Check(!((UnityEngine.UI.Button)buttons[index]).gameObject.activeSelf, "non-admin tab hidden on live permission change (simulated ServerSync state)");
+            Check(!((UnityEngine.UI.Button)buttons[index]).gameObject.activeSelf, "non-admin tab hidden on live permission change (simulated denial)");
             Check((int)AccessTools.Field(typeof(BuildUi), "m_currentPieceList").GetValue(build) == 0, "hidden selected tab returns to native tab");
             var lists = (System.Collections.IList)AccessTools.Field(typeof(BuildUi), "m_pieceLists").GetValue(build);
             var pieces = new System.Collections.Generic.List<Piece>();
@@ -1582,7 +1575,7 @@ public sealed partial class Probe : BaseUnityPlugin
                 Check(pieces.Count == 0, "restricted stale category yields no tools or blueprints");
             }
             Check(ZNetScene.instance.GetPrefab("piece_chest_wood_blueprint"), "hidden tab keeps network chest registered");
-            exempt.SetValue(null, true);
+            patcher.Unpatch(grant, deny);
             Call("ZoneBlueprintHammerTable", "UpdateAccess");
             if (categoryTag.HasValue)
             {
@@ -1594,7 +1587,7 @@ public sealed partial class Probe : BaseUnityPlugin
         }
         finally
         {
-            source.SetValue(sync, oldSource); exempt.SetValue(null, oldExempt);
+            patcher.Unpatch(grant, deny);
             setting.BoxedValue = previous;
             Call("ZoneBlueprintHammerTable", "UpdateAccess");
             if (categoryTag.HasValue)
@@ -2402,7 +2395,7 @@ public sealed partial class Probe : BaseUnityPlugin
             "fully transparent store icon falls back");
         object blueprint = Call("ZoneBlueprintFileFormat", "ReadFile", blueprintPath);
         iconRecoveryPiece = (Piece)Call("ZoneBlueprintToolPieceFactory", "CreateBlueprint", name, blueprint,
-            default(Piece.PieceCategory), "Alt", true);
+            default(Piece.PieceCategory), true);
     }
 
     private void CheckIconCacheRecovery()
@@ -2432,23 +2425,21 @@ public sealed partial class Probe : BaseUnityPlugin
         Type storeType = mod.GetType("Homestead.ZoneBlueprintStorePreviewTool");
         Call("ZoneBlueprintPlacementTool", "Activate", player, "sample_001");
         Check((bool)normalType.GetProperty("IsActive", Any).GetValue(null), "normal blueprint placement active");
-        Call("ZoneBlueprintStorePreviewTool", "ActivateListing", "probe", blueprint);
+        Call("ZoneBlueprintStorePreviewTool", "Activate", "probe", blueprint);
         Check(!(bool)normalType.GetProperty("IsActive", Any).GetValue(null) && IsStorePreviewActive(storeType),
-            "listing placement replaces normal blueprint placement");
+            "store preview replaces normal blueprint placement");
 
         object storeInstance = storeType.GetField("_instance", Any).GetValue(null);
-        FieldInfo waitForRelease = storeType.GetField("_waitForPlaceRelease", Any);
-        waitForRelease.SetValue(storeInstance, false);
         BuildUi build = FindObjectsByType<BuildUi>(FindObjectsInactive.Include, FindObjectsSortMode.None).First();
         build.gameObject.SetActive(true);
-        Check(Hud.IsPieceSelectionVisible(), "Hammer menu visible during listing placement");
+        Check(Hud.IsPieceSelectionVisible(), "Hammer menu visible during store preview");
         storeType.GetMethod("Update", Any).Invoke(storeInstance, null);
-        Check((bool)waitForRelease.GetValue(storeInstance), "Hammer menu rearms listing placement input guard");
+        Check(!IsStorePreviewActive(storeType), "Opening the hammer cancels the store preview without buying");
         build.Close();
 
         Call("ZoneBlueprintPlacementTool", "Activate", player, "sample_001");
         Check((bool)normalType.GetProperty("IsActive", Any).GetValue(null) && !IsStorePreviewActive(storeType),
-            "normal blueprint placement replaces listing placement");
+            "normal blueprint placement replaces store preview");
 
         object normalInstance = normalType.GetField("_instance", Any).GetValue(null);
         FieldInfo suppressFrames = normalType.GetField("_suppressInputFrames", Any);
@@ -2464,8 +2455,7 @@ public sealed partial class Probe : BaseUnityPlugin
 
     private static bool IsStorePreviewActive(Type storeType)
     {
-        object instance = storeType.GetField("_instance", Any).GetValue(null);
-        return instance != null && (bool)storeType.GetField("_active", Any).GetValue(instance);
+        return (bool)storeType.GetProperty("IsActive", Any).GetValue(null);
     }
 
     private void CheckStoreCameraZoomGuard()
@@ -2531,13 +2521,8 @@ public sealed partial class Probe : BaseUnityPlugin
 
     private void OpenPriceEditor()
     {
-        priceChestFixture = Instantiate(ZNetScene.instance.GetPrefab("piece_chest_barrel_blueprint_store_price"), Player.m_localPlayer.transform.position + Vector3.up * 2f, Quaternion.identity);
-        ZDO zdo = priceChestFixture.GetComponent<ZNetView>().GetZDO();
-        zdo.Set("hs_store_mode", "price");
-        zdo.Set("hs_store_blueprint_name", "초원 오두막 / Homestead workshop");
-        Component chest = priceChestFixture.GetComponent(mod.GetType("Homestead.ZoneBlueprintStoreChest"));
-        Call("ZoneBlueprintStorePriceEditorUi", "Open", chest);
-        IList rows = (IList)mod.GetType("Homestead.ZoneBlueprintStorePriceEditorUi").GetField("Rows", Any).GetValue(null);
+        Call("ZoneBlueprintStorePriceInputUi", "OpenPublish", "초원 오두막 / Homestead workshop");
+        IList rows = (IList)mod.GetType("Homestead.ZoneBlueprintStorePriceInputUi").GetField("Rows", Any).GetValue(null);
         string[] prefabs = { "Wood", "Stone", "Flint", "LeatherScraps", "Resin", "Coal", "FineWood", "RoundLog" };
         Check(rows.Count == prefabs.Length, "price editor retains eight material rows");
         for (int i = 0; i < rows.Count; i++)
@@ -2552,15 +2537,17 @@ public sealed partial class Probe : BaseUnityPlugin
         DumpUi("price-editor");
     }
 
-    private void CheckPriceEditorSave()
+    private void CheckSalePriceRows()
     {
-        var panel = (GameObject)mod.GetType("Homestead.ZoneBlueprintStorePriceEditorUi").GetField("_panel", Any).GetValue(null);
+        Type form = mod.GetType("Homestead.ZoneBlueprintStorePriceInputUi");
+        object[] args = { null };
+        Check((bool)form.GetMethod("TryReadRows", Any).Invoke(null, args), "sale form resolves eight typed prices");
+        IList saved = (IList)args[0];
+        object wood = saved.Cast<object>().Single(item => (string)item.GetType().GetProperty("PrefabName").GetValue(item) == "Wood");
+        Check(saved.Count == 8 && (int)wood.GetType().GetProperty("Amount").GetValue(wood) == 25, "sale form retains the entered materials");
+        var panel = (GameObject)form.GetField("_panel", Any).GetValue(null);
         panel.GetComponentsInChildren<UnityEngine.UI.Button>().Single(b => b.GetComponentInChildren<UnityEngine.UI.Text>().text == Localization.instance.Localize("$hs_common_close")).onClick.Invoke();
         Check(!panel.activeSelf, "price editor close button works");
-        Component chest = priceChestFixture.GetComponent(mod.GetType("Homestead.ZoneBlueprintStoreChest"));
-        IList saved = (IList)AccessTools.Method(chest.GetType(), "ReadPriceItems").Invoke(chest, null);
-        object wood = saved.Cast<object>().Single(item => (string)item.GetType().GetProperty("PrefabName").GetValue(item) == "Wood");
-        Check(saved.Count == 8 && (int)wood.GetType().GetProperty("Amount").GetValue(wood) == 25, "price editor saves typed materials to chest");
         Call("ZoneBlueprintStorePriceInputUi", "OpenEditPrice", CreateListing("probe-ui-2", "초원 오두막 / Homestead workshop", true));
         DumpUi("price-input");
     }
@@ -2573,7 +2560,7 @@ public sealed partial class Probe : BaseUnityPlugin
             Check(Mathf.Approximately(ownCanvas.scaleFactor, 1f), label + ": Jotunn pixel scale at 1080p and above");
         Check(Mathf.Approximately(ownCanvas.referencePixelsPerUnit, 50f), label + ": original sprite border scale");
         GameObject panel = CustomUi.transform.Cast<Transform>().Select(t => t.gameObject)
-            .Single(go => go.activeSelf && go.name == (label == "store" ? "HomesteadBlueprintStorePanel" : label == "price-editor" ? "HomesteadBlueprintStorePriceEditor" : "HomesteadBlueprintStorePriceInput"));
+            .Single(go => go.activeSelf && go.name == (label == "store" ? "HomesteadBlueprintStorePanel" : "HomesteadBlueprintStorePriceInput"));
         CheckPanelDrag(panel);
         for (Transform t = CustomUi.transform; t != null; t = t.parent)
         {

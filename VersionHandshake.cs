@@ -8,6 +8,8 @@ namespace Homestead;
 
 internal static class VersionHandshakeLogger
 {
+    // The plan protocol includes an explicit, fully funded finish without a support survey.
+    internal const string WireVersion = Plugin.ModVersion + "/plan-5/store-3";
     public static ManualLogSource Log => Plugin.HomesteadLogger;
 }
 
@@ -23,7 +25,7 @@ public static class RegisterAndCheckVersion
         // Make calls to check versions
         VersionHandshakeLogger.Log.LogInfo("Invoking version check");
         ZPackage zpackage = new();
-        zpackage.Write(Plugin.ModVersion);
+        zpackage.Write(VersionHandshakeLogger.WireVersion);
         peer.m_rpc.Invoke($"{Plugin.ModName}_VersionCheck", zpackage);
     }
 }
@@ -75,10 +77,10 @@ public static class RpcHandlers
     public static void RPC_ModVersion(ZRpc rpc, ZPackage pkg)
     {
         string? version = pkg.ReadString();
-        VersionHandshakeLogger.Log.LogInfo($"Version check, local: {Plugin.ModVersion},  remote: {version}");
-        if (version != Plugin.ModVersion)
+        VersionHandshakeLogger.Log.LogInfo($"Version check, local: {VersionHandshakeLogger.WireVersion},  remote: {version}");
+        if (version != VersionHandshakeLogger.WireVersion)
         {
-            Plugin.ConnectionError = $"{Plugin.ModName} Installed: {Plugin.ModVersion}\n Needed: {version}";
+            Plugin.ConnectionError = $"{Plugin.ModName} Installed: {VersionHandshakeLogger.WireVersion}\n Needed: {version}";
             if (!ZNet.instance.IsServer()) return;
             // Different versions - force disconnect client from server
             VersionHandshakeLogger.Log.LogWarning($"Peer ({rpc.m_socket.GetHostName()}) has incompatible version, disconnecting...");

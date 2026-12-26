@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using BepInEx.Logging;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -17,6 +18,11 @@ internal sealed class ZoneBlueprintPlacementTool : MonoBehaviour
     private ZoneBlueprintFile? _blueprint;
     private GameObject? _previewRoot;
     private GameObject? _chestPreviewRoot;
+    private List<Vector3>? _chestPoints;
+    private (ZNetScene? Scene, ObjectDB? Db, int Prefabs, int Items) _chestSources;
+    private Quaternion _cachedAnchorRotation;
+    private Quaternion _cachedChestRotation;
+    private Vector3? _chestOffset;
     private bool _active;
     private int _suppressInputFrames;
     private Vector3 _anchor;
@@ -214,10 +220,32 @@ internal sealed class ZoneBlueprintPlacementTool : MonoBehaviour
             if (_chestPreviewRoot != null)
             {
                 _chestPreviewRoot.SetActive(true);
-                _chestPreviewRoot.transform.position = ZoneBlueprintCommands.GetPlanChestPosition(_blueprint, _anchor, _anchorRotation, _chestRotation);
+                _chestPreviewRoot.transform.position = GetPreviewChestPosition(_blueprint);
                 _chestPreviewRoot.transform.rotation = _chestRotation;
             }
         }
+    }
+
+    private Vector3 GetPreviewChestPosition(ZoneBlueprintFile blueprint)
+    {
+        // Cache only the held selection. Placement and the server still validate every entry independently.
+        var scene = ZNetScene.instance;
+        var db = ObjectDB.instance;
+        var sources = (scene, db, HomesteadPrefabs.RegisteredCount(scene), db?.m_items?.Count ?? 0);
+        bool rebuild = _chestPoints == null || !_chestSources.Equals(sources);
+        if (rebuild)
+        {
+            _chestPoints = ZoneBlueprintCommands.GetPreviewChestPoints(blueprint);
+            _chestSources = sources;
+        }
+        if (rebuild || !_anchorRotation.Equals(_cachedAnchorRotation) || !_chestRotation.Equals(_cachedChestRotation))
+        {
+            _chestOffset = ZoneBlueprintCommands.GetPlanChestOffset(blueprint, _anchorRotation, _chestRotation, _chestPoints);
+            _cachedAnchorRotation = _anchorRotation;
+            _cachedChestRotation = _chestRotation;
+        }
+        // Terrain can change even when the anchor and both rotations stay fixed.
+        return ZoneBlueprintCommands.ResolvePlanChestPosition(_anchor, _chestOffset);
     }
 
     private void SetPreviewVisible(bool visible)
@@ -235,6 +263,9 @@ internal sealed class ZoneBlueprintPlacementTool : MonoBehaviour
 
     private void ClearPreview()
     {
+        _chestPoints = null;
+        _chestSources = default;
+        _chestOffset = null;
         if (_previewRoot != null)
         {
             Object.Destroy(_previewRoot);

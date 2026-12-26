@@ -13,25 +13,11 @@ internal sealed class ZoneBlueprintGhostOwner
 
     public bool HasRoot => Root != null && Root;
 
-    public void CreateStorePreview(ZoneBlueprintFile blueprint, string objectName, Vector3 position, Quaternion rotation)
-    {
-        Destroy();
-        Root = ZoneBlueprintPlanPreview.CreateStorePreview(blueprint, objectName, moving: false);
-        SetTransform(position, rotation);
-    }
-
     public GameObject CreateEmpty(string objectName)
     {
         Destroy();
         Root = new GameObject(objectName);
         return Root;
-    }
-
-    public void Adopt(GameObject root, Material? material)
-    {
-        Destroy();
-        Root = root;
-        Material = material;
     }
 
     public void SetTransform(Vector3 position, Quaternion rotation)

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.Serialization.Json;
 using BepInEx.Logging;
 using HarmonyLib;
 using UnityEngine;
@@ -39,11 +40,14 @@ internal sealed class ZoneBlueprintSaveTool : MonoBehaviour
     private Coroutine? _previewBuildCoroutine;
     private GameObject? _savePanel;
     private InputField? _saveNameInput;
+    private Button? _saveButton;
     private Text? _saveCountText;
     private Text? _saveStatusText;
     private string _saveName = "";
     private string _saveStatus = "";
     private bool _saveInputBlocked;
+    private int? _previewStartedFrame;
+    private bool _submitRequested;
     private bool _savePending;
     private int _accessGeneration;
     private float _selectionPreviewYawOffset;
@@ -76,12 +80,8 @@ internal sealed class ZoneBlueprintSaveTool : MonoBehaviour
                 float deltaYaw = scroll > 0f ? PlacementControlConfig.RotationStep : -PlacementControlConfig.RotationStep;
                 _selectionPreviewYawOffset = ZoneAreaSelection.NormalizeYaw(_selectionPreviewYawOffset + deltaYaw);
             },
-            OnFrame = _ =>
-            {
-                UpdateSelectionPreview();
-                UpdateSavePanel();
-            },
-            ShouldBlockToolInput = () => _selection != null && IsSaveNameInputFocused(),
+            OnFrame = _ => UpdateSelectionPreview(),
+            ShouldBlockToolInput = () => _selection != null && !_previewStartedFrame.HasValue,
             FindCandidates = FindSaveBoundaryPreviewCandidates,
             OnClick = PickSelection
         });
@@ -208,8 +208,7 @@ internal sealed class ZoneBlueprintSaveTool : MonoBehaviour
         _areaTool?.Deactivate();
         _saveStatus = "";
         _selectionPreviewYawOffset = 0f;
-        SetSaveUiInputBlocked(false);
-        SetSavePanelVisible(false);
+        HideSavePanel();
 
         _selection = null;
         ClearPreviewLines();
@@ -224,8 +223,7 @@ internal sealed class ZoneBlueprintSaveTool : MonoBehaviour
         _saveStatus = "";
         _selectionPreviewYawOffset = 0f;
         _areaTool?.ResetOffsets();
-        SetSaveUiInputBlocked(false);
-        SetSavePanelVisible(false);
+        HideSavePanel();
         ClearPreviewLines();
         ZoneAreaToolStatusHud.Hide();
         Player.m_localPlayer?.Message(MessageHud.MessageType.TopLeft, HomesteadLocalization.Text("hs_blueprint_preview_cleared"));
@@ -238,17 +236,43 @@ internal sealed class ZoneBlueprintSaveTool : MonoBehaviour
             return;
         }
 
-        if (!AreaTool.Tick())
+        if (!AreaTool.Tick()) DeactivateInternal();
+    }
+
+    private void LateUpdate()
+    {
+        // A held preview can be inspected while looking at the sky, without a placement hit.
+        if (_selection == null) return;
+        if (_previewStartedFrame is int started)
         {
-            DeactivateInternal();
+            // Ignore the pick itself. Open after UI input so the click cannot press a panel button.
+            if (Time.frameCount != started && Input.GetMouseButtonDown(0) && !ZoneAreaToolShared.ShouldBlockInput())
+                ShowSavePanel();
+            return;
         }
+        if (!_savePanel || !_savePanel.activeSelf)
+        {
+            ShowSavePanel();
+            return;
+        }
+
+        // Keep gameplay blocked through Menu.Update and Chat.Update on Escape and Enter.
+        if (!_savePending && Input.GetKeyDown(KeyCode.Escape))
+        {
+            BeginPreview();
+            return;
+        }
+        if (!_submitRequested) return;
+        _submitRequested = false;
+        if (_saveInputBlocked && _savePanel && _savePanel.activeInHierarchy)
+            SaveSelectionFromUi();
     }
 
     private void OnDestroy()
     {
         _accessGeneration++;
         ZoneBlueprintSaveAccess.CancelSelection();
-        SetSaveUiInputBlocked(false);
+        HideSavePanel();
         DestroySavePanel();
         _areaTool?.Destroy();
         _areaTool = null;
@@ -288,6 +312,7 @@ internal sealed class ZoneBlueprintSaveTool : MonoBehaviour
         if (zdos.Count == 0)
         {
             _selection = null;
+            HideSavePanel();
             ClearPreviewLines();
             Message(player, HomesteadLocalization.Format("hs_blueprint_no_targets_in_area", BlueprintConfig.AreaSaveEligibleTargetLabel, AreaTool.FormattedSize));
             return;
@@ -302,18 +327,14 @@ internal sealed class ZoneBlueprintSaveTool : MonoBehaviour
         _selectionPreviewYawOffset = 0f;
         _saveName = GenerateDefaultBlueprintName();
         _saveStatus = "";
-        EnsureSavePanel();
-        RefreshSavePanel();
-        SetSavePanelVisible(true);
-        ReleaseSaveNameFocus();
-
+        BeginPreview();
         DrawSelectionPreview(zdos);
     }
 
     private void SaveSelectionFromUi()
     {
         Player player = Player.m_localPlayer;
-        if (player == null || _selection == null || _savePending || ZDOMan.instance == null)
+        if (player == null || _selection == null || _previewStartedFrame.HasValue || _savePending || ZDOMan.instance == null)
         {
             return;
         }
@@ -329,6 +350,7 @@ internal sealed class ZoneBlueprintSaveTool : MonoBehaviour
         }
         _savePending = true;
         _saveStatus = HomesteadLocalization.Text("hs_blueprint_checking_access");
+        RefreshSavePanel();
         if (!ZoneBlueprintSaveAccess.TryCheckSelection(player, zdos, grants =>
         {
             if (!this || generation != _accessGeneration || _selection != selection || player != Player.m_localPlayer) return;
@@ -356,9 +378,12 @@ internal sealed class ZoneBlueprintSaveTool : MonoBehaviour
         {
             _selection = null;
             _selectionPreviewYawOffset = 0f;
-            SetSaveUiInputBlocked(false);
-            SetSavePanelVisible(false);
+            HideSavePanel();
             ClearPreviewLines();
+        }
+        else
+        {
+            ShowSavePanel();
         }
     }
 
@@ -557,27 +582,22 @@ internal sealed class ZoneBlueprintSaveTool : MonoBehaviour
             34f);
         _saveNameInput = inputObject.GetComponent<InputField>();
         _saveNameInput.characterLimit = SaveNameMaxLength;
-        _saveNameInput.onValueChanged.AddListener(value => _saveName = value);
+        _saveNameInput.onValueChanged.AddListener(value =>
+        {
+            // Escape makes Unity restore the original text. Keep the player's draft.
+            if (!_saveNameInput.wasCanceled) _saveName = value;
+        });
+        _saveNameInput.onSubmit.AddListener(_ =>
+        {
+            if (!_savePending && string.IsNullOrEmpty(Input.compositionString)) _submitRequested = true;
+        });
 
-        Button saveButton = gui.CreateButton(
-            HomesteadLocalization.Text("hs_common_save"),
-            panel,
-            new Vector2(0.5f, 1f),
-            new Vector2(0.5f, 1f),
-            new Vector2(-76f, -166f),
-            132f,
-            34f).GetComponent<Button>();
-        saveButton.onClick.AddListener(SaveSelectionFromUi);
-
-        Button clearButton = gui.CreateButton(
-            HomesteadLocalization.Text("hs_common_clear"),
-            panel,
-            new Vector2(0.5f, 1f),
-            new Vector2(0.5f, 1f),
-            new Vector2(76f, -166f),
-            132f,
-            34f).GetComponent<Button>();
-        clearButton.onClick.AddListener(ClearSelectionInternal);
+        Button ActionButton(string key, float x) => gui.CreateButton(
+            HomesteadLocalization.Text(key), panel, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+            new Vector2(x, -166f), 132f, 34f).GetComponent<Button>();
+        _saveButton = ActionButton("hs_common_save", -76f);
+        _saveButton.onClick.AddListener(SaveSelectionFromUi);
+        ActionButton("hs_blueprint_save_reset", 76f).onClick.AddListener(ClearSelectionInternal);
 
         _saveStatusText = gui.CreateText(
             "",
@@ -593,25 +613,29 @@ internal sealed class ZoneBlueprintSaveTool : MonoBehaviour
             320f,
             22f,
             addContentSizeFitter: false).GetComponent<Text>();
-
-        RefreshSavePanel();
     }
 
-    private void UpdateSavePanel()
+    private void BeginPreview()
     {
-        if (_selection == null)
+        HideSavePanel();
+        _previewStartedFrame = Time.frameCount;
+    }
+
+    private void ShowSavePanel()
+    {
+        _previewStartedFrame = null;
+        EnsureSavePanel();
+        if (!_savePanel)
         {
             SetSaveUiInputBlocked(false);
-            SetSavePanelVisible(false);
             return;
         }
 
-        EnsureSavePanel();
         RefreshSavePanel();
-        SetSavePanelVisible(_savePanel != null);
-
-        bool shouldBlock = _saveNameInput != null && _saveNameInput.isFocused;
-        SetSaveUiInputBlocked(shouldBlock);
+        _savePanel.SetActive(true);
+        SetSaveUiInputBlocked(true);
+        // Unity activates on its next UI update and selects the existing name on focus.
+        _saveNameInput!.ActivateInputField();
     }
 
     private void RefreshSavePanel()
@@ -626,6 +650,9 @@ internal sealed class ZoneBlueprintSaveTool : MonoBehaviour
             _saveNameInput.text = _saveName;
         }
 
+        if (_saveNameInput) _saveNameInput.readOnly = _savePending;
+        if (_saveButton) _saveButton.interactable = !_savePending;
+
         if (_saveCountText != null)
         {
             _saveCountText.text = HomesteadLocalization.Format("hs_blueprint_selected_count", _selection?.Zdos.Count ?? 0);
@@ -633,16 +660,16 @@ internal sealed class ZoneBlueprintSaveTool : MonoBehaviour
 
         if (_saveStatusText != null)
         {
-            _saveStatusText.text = _saveStatus;
+            _saveStatusText.text = _saveStatus.Length > 0 ? _saveStatus : HomesteadLocalization.Text("hs_blueprint_save_back");
         }
     }
 
-    private void SetSavePanelVisible(bool visible)
+    private void HideSavePanel()
     {
-        if (_savePanel != null && _savePanel.activeSelf != visible)
-        {
-            _savePanel.SetActive(visible);
-        }
+        _submitRequested = false;
+        _previewStartedFrame = null;
+        if (_savePanel) _savePanel.SetActive(false);
+        SetSaveUiInputBlocked(false);
     }
 
     private void DestroySavePanel()
@@ -652,24 +679,10 @@ internal sealed class ZoneBlueprintSaveTool : MonoBehaviour
             Destroy(_savePanel);
             _savePanel = null;
             _saveNameInput = null;
+            _saveButton = null;
             _saveCountText = null;
             _saveStatusText = null;
         }
-    }
-
-    private void ReleaseSaveNameFocus()
-    {
-        if (_saveNameInput == null)
-        {
-            return;
-        }
-
-        _saveNameInput.DeactivateInputField();
-    }
-
-    private bool IsSaveNameInputFocused()
-    {
-        return _saveNameInput != null && _saveNameInput.isFocused;
     }
 
     private void SetSaveUiInputBlocked(bool blocked)
@@ -857,7 +870,11 @@ internal static class ZoneBlueprintSaveToolMenu
     private const int BlueprintPieceRegisterBudget = 64;
 
     private static readonly Dictionary<string, Piece> BlueprintPieces = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly List<string> CachedBlueprintNames = [];
+    private static List<string> _menuNames = [];
+    private static Dictionary<string, int>? _savedOrder;
+    private static DateTime? _orderWriteTime;
+    private static float _reloadOrderAt;
+    private static int _orderReadRetries;
     private static readonly Queue<string> PendingBlueprintPieceNames = new();
     private static readonly HashSet<string> PendingBlueprintPieceNameSet = new(StringComparer.OrdinalIgnoreCase);
     private static Piece? _toolPiece;
@@ -865,9 +882,6 @@ internal static class ZoneBlueprintSaveToolMenu
     private static Piece? _snapPointToolPiece;
     private static Piece? _storeToolPiece;
     private static Piece? _dataFolderToolPiece;
-    private static int _lastStoreListFrame = -1;
-    private static int _storeListIntentFrame = -1;
-    private static string _storeListIntentBlueprintName = "";
     private static bool _dataFolderSelectionHandled;
     private static bool _initialized;
     private static bool _blueprintListDirty = true;
@@ -916,8 +930,12 @@ internal static class ZoneBlueprintSaveToolMenu
     public static void Update()
     {
         ZoneBlueprintHammerTable.UpdateAccess();
-        ZoneBlueprintDirectoryWatcher.Update(ProcessBlueprintDirectoryChange);
-        ZoneBlueprintStoreHoverPrompt.Update();
+        ZoneBlueprintDirectoryWatcher.Update(ProcessBlueprintDirectoryChange, QueueOrderReload);
+        if (_reloadOrderAt > 0f && Time.realtimeSinceStartup >= _reloadOrderAt)
+        {
+            _reloadOrderAt = 0f;
+            CheckBlueprintOrder(force: true);
+        }
         ProcessPendingBlueprintPieceRefresh();
         ProcessPendingHammerRefresh();
     }
@@ -928,7 +946,11 @@ internal static class ZoneBlueprintSaveToolMenu
         HudSetupBlueprintPieceInfoPatch.RestoreDescriptionLayout();
         ClearBlueprintPiecesForWorldSession();
         ZoneBlueprintVisuals.ResetForWorldSession();
-        CachedBlueprintNames.Clear();
+        _menuNames.Clear();
+        _savedOrder = null;
+        _orderWriteTime = null;
+        _reloadOrderAt = 0f;
+        _orderReadRetries = 0;
         PendingBlueprintPieceNames.Clear();
         PendingBlueprintPieceNameSet.Clear();
         ZoneBlueprintDirectoryWatcher.Reset();
@@ -1221,13 +1243,15 @@ internal static class ZoneBlueprintSaveToolMenu
         {
             Stopwatch timer = Stopwatch.StartNew();
             List<string> names = ZoneBlueprintCommands.GetBlueprintNames();
-            HashSet<string> currentNames = names.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> currentNames = new(StringComparer.OrdinalIgnoreCase);
+            names.RemoveAll(name => !currentNames.Add(name));
             int removed = RemoveMissingBlueprintPieces(currentNames);
             RemoveStalePendingBlueprintPieces(currentNames);
-            CachedBlueprintNames.Clear();
-            CachedBlueprintNames.AddRange(names);
+            // Keep pending entries in the order even when registration spans several frames.
+            _savedOrder ??= ReadBlueprintOrder(force: true);
+            _menuNames = _savedOrder.Count == 0 ? names : ApplyOrder(names, _savedOrder);
             int queued = 0;
-            foreach (string name in CachedBlueprintNames)
+            foreach (string name in _menuNames)
             {
                 if (BlueprintPieces.TryGetValue(name, out Piece cached) && cached ||
                     !PendingBlueprintPieceNameSet.Add(name))
@@ -1454,13 +1478,114 @@ internal static class ZoneBlueprintSaveToolMenu
         SortHomesteadAvailablePiecesInHammerTable(table);
     }
 
-    private static List<Piece> GetBlueprintPiecesInMenuOrder()
+    private static void QueueOrderReload()
     {
-        return BlueprintPieces
-            .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(pair => pair.Value)
-            .Where(IsValidMenuPiece)
-            .ToList();
+        // Editors often save via a temporary file and a burst of rename/change events.
+        _reloadOrderAt = Time.realtimeSinceStartup + .15f;
+        _orderReadRetries = 0;
+    }
+
+    internal static void CheckBlueprintOrder(bool force = false)
+    {
+        if (_savedOrder == null) return;
+        var order = ReadBlueprintOrder(force);
+        if (ReferenceEquals(order, _savedOrder)) return;
+        _savedOrder = order;
+        var names = ApplyOrder(_menuNames, order);
+        if (_menuNames.SequenceEqual(names)) return;
+
+        _menuNames = names;
+        var table = Player.m_localPlayer ? Player.m_localPlayer.GetBuildTool() : null;
+        if (!table || !ZoneBlueprintHammerTable.LooksLike(table)) return;
+        SortHomesteadPiecesInPieceTable(table);
+        SortHomesteadAvailablePiecesInHammerTable(table);
+        ZoneBlueprintHammerTable.RefreshOpenBlueprintList();
+    }
+
+    private static List<string> ApplyOrder(List<string> names, Dictionary<string, int> order) =>
+        names.OrderBy(name => order.TryGetValue(name, out int rank) ? rank : int.MaxValue)
+            .ThenBy(name => name, StringComparer.OrdinalIgnoreCase).ToList();
+
+    private static Dictionary<string, int> ReadBlueprintOrder(bool force)
+    {
+        try
+        {
+            var file = new FileInfo(HomesteadPlugin.BlueprintOrderPath);
+            var modified = file.Exists ? file.LastWriteTimeUtc : DateTime.MinValue;
+            if (!force && _savedOrder != null && modified == _orderWriteTime) return _savedOrder;
+
+            Dictionary<string, int> order = new(StringComparer.OrdinalIgnoreCase);
+            if (file.Exists)
+            {
+                using var stream = file.OpenRead();
+                order = IndexOrder((string[])new DataContractJsonSerializer(typeof(string[])).ReadObject(stream));
+            }
+            _orderWriteTime = modified;
+            _orderReadRetries = 0;
+            return order;
+        }
+        catch (Exception ex)
+        {
+            if (ex is IOException && _orderReadRetries++ < 3)
+                _reloadOrderAt = Time.realtimeSinceStartup + .5f;
+            else
+                HomesteadPlugin.HomesteadLogger.LogWarning($"Could not read blueprint order, keeping current order: {ex.Message}");
+            return _savedOrder ?? new(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    private static Dictionary<string, int> IndexOrder(IEnumerable<string> names) =>
+        names.Select((name, index) => (name, index))
+            .ToDictionary(entry => entry.name, entry => entry.index, StringComparer.OrdinalIgnoreCase);
+
+    internal static bool MoveBlueprint(PieceTable table, string source, string target, bool after)
+    {
+        int from = _menuNames.FindIndex(n => StringComparer.OrdinalIgnoreCase.Equals(n, source));
+        int to = _menuNames.FindIndex(n => StringComparer.OrdinalIgnoreCase.Equals(n, target));
+        if (from < 0 || to < 0 || from == to) return false;
+        if (after) to++;
+        if (from < to) to--;
+        if (from == to) return false;
+
+        List<string> names = new(_menuNames);
+        names.RemoveAt(from);
+        names.Insert(to, _menuNames[from]);
+        string path = HomesteadPlugin.BlueprintOrderPath;
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            var order = IndexOrder(names);
+            using (var stream = File.Create(temp))
+                new DataContractJsonSerializer(typeof(string[])).WriteObject(stream, names.ToArray());
+            if (File.Exists(path)) File.Replace(temp, path, null);
+            else File.Move(temp, path);
+            _savedOrder = order;
+            _menuNames = names;
+            _orderWriteTime = null;
+        }
+        catch (Exception ex)
+        {
+            HomesteadPlugin.HomesteadLogger.LogWarning($"Could not save blueprint order: {ex.Message}");
+            Player.m_localPlayer?.Message(MessageHud.MessageType.Center, HomesteadLocalization.Text("hs_blueprint_order_failed"));
+            return false;
+        }
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        SortHomesteadPiecesInPieceTable(table);
+        SortHomesteadAvailablePiecesInHammerTable(table);
+        return true;
+    }
+
+    private static IEnumerable<Piece> GetBlueprintPiecesInMenuOrder()
+    {
+        foreach (string name in _menuNames)
+            if (BlueprintPieces.TryGetValue(name, out Piece piece) && IsValidMenuPiece(piece))
+                yield return piece;
     }
 
     private static List<Piece> GetHomesteadPiecesInMenuOrder()
@@ -1750,14 +1875,14 @@ internal static class ZoneBlueprintSaveToolMenu
             return null;
         }
 
-        Piece piece = ZoneBlueprintToolPieceFactory.CreateBlueprint(name, blueprint, HomesteadCategory, GetStoreListInputLabel(), queueMissingIcon);
+        Piece piece = ZoneBlueprintToolPieceFactory.CreateBlueprint(name, blueprint, HomesteadCategory, queueMissingIcon);
         BlueprintPieces[name] = piece;
         return piece;
     }
 
     private static void UpdateBlueprintPiece(Piece piece, string name, ZoneBlueprintFile blueprint, bool queueMissingIcon = true)
     {
-        ZoneBlueprintToolPieceFactory.UpdateBlueprint(piece, name, blueprint, HomesteadCategory, GetStoreListInputLabel(), queueMissingIcon);
+        ZoneBlueprintToolPieceFactory.UpdateBlueprint(piece, name, blueprint, HomesteadCategory, queueMissingIcon);
     }
 
     [HarmonyPatch(typeof(PieceTable), nameof(PieceTable.UpdateAvailable))]
@@ -1815,49 +1940,6 @@ internal static class ZoneBlueprintSaveToolMenu
                 ZoneBlueprintHammerTable.SanitizeLocalPlayerTables(removeBlueprintPieces: true);
             }
         }
-    }
-
-    private static void TryOpenStoreListing(string blueprintName)
-    {
-        _storeListIntentFrame = Time.frameCount;
-        _storeListIntentBlueprintName = blueprintName ?? "";
-        if (Time.frameCount == _lastStoreListFrame)
-        {
-            return;
-        }
-
-        _lastStoreListFrame = Time.frameCount;
-        ZoneBlueprintStore.OpenSellDialog(blueprintName ?? "");
-        Hud.HidePieceSelection();
-    }
-
-    private static bool TryHandleStoreListingIntent(ZoneBlueprintSaveToolMarker marker)
-    {
-        if (marker.Kind != ZoneBlueprintToolKind.Blueprint)
-        {
-            return false;
-        }
-
-        if (IsStoreListClickActive())
-        {
-            TryOpenStoreListing(marker.BlueprintName);
-            DeactivateNormalBlueprintTools();
-            return true;
-        }
-
-        if (IsRecentStoreListIntent(marker.BlueprintName))
-        {
-            DeactivateNormalBlueprintTools();
-            return true;
-        }
-
-        return false;
-    }
-
-    private static bool IsRecentStoreListIntent(string blueprintName)
-    {
-        return Time.frameCount - _storeListIntentFrame <= 3 &&
-               string.Equals(_storeListIntentBlueprintName, blueprintName ?? "", StringComparison.OrdinalIgnoreCase);
     }
 
     private static void DeactivateNormalBlueprintTools()
@@ -1940,7 +2022,7 @@ internal static class ZoneBlueprintSaveToolMenu
 
         _dataFolderSelectionHandled = true;
         Hud.HidePieceSelection();
-        OpenDataFolder();
+        OpenBlueprintFolder();
         return true;
     }
 
@@ -1956,9 +2038,9 @@ internal static class ZoneBlueprintSaveToolMenu
                ZInput.GetButtonDown("JoyDPadDown");
     }
 
-    private static void OpenDataFolder()
+    private static void OpenBlueprintFolder()
     {
-        string path = HomesteadPlugin.DataStorageFullPath;
+        string path = HomesteadPlugin.BlueprintStorageFullPath;
         try
         {
             path = Path.GetFullPath(path);
@@ -1983,21 +2065,11 @@ internal static class ZoneBlueprintSaveToolMenu
         }
         catch (Exception ex)
         {
-            HomesteadPlugin.HomesteadLogger.LogWarning($"Could not open Homestead data folder '{path}': {ex}");
+            HomesteadPlugin.HomesteadLogger.LogWarning($"Could not open blueprint folder '{path}': {ex}");
             Player.m_localPlayer?.Message(
                 MessageHud.MessageType.Center,
                 HomesteadLocalization.Text("hs_data_folder_open_failed"));
         }
-    }
-
-    private static bool IsStoreListClickDown()
-    {
-        return BlueprintConfig.IsStoreListModifierHeld() && Input.GetMouseButtonDown(0);
-    }
-
-    private static bool IsStoreListClickActive()
-    {
-        return BlueprintConfig.IsStoreListModifierHeld() && IsPrimaryClickDownOrHeld();
     }
 
     private static bool IsPrimaryClickDownOrHeld()
@@ -2012,19 +2084,7 @@ internal static class ZoneBlueprintSaveToolMenu
                Input.GetKey(KeyCode.LeftControl) ||
                Input.GetKey(KeyCode.RightControl) ||
                Input.GetKey(KeyCode.LeftShift) ||
-               Input.GetKey(KeyCode.RightShift) ||
-               BlueprintConfig.IsStoreListModifierHeld();
-    }
-
-    private static string GetStoreListInputLabel()
-    {
-        string modifier = BlueprintConfig.StoreListModifierLabel;
-        if (string.IsNullOrWhiteSpace(modifier) || modifier.Equals("None", StringComparison.OrdinalIgnoreCase))
-        {
-            return "Click";
-        }
-
-        return $"{modifier}+Click";
+               Input.GetKey(KeyCode.RightShift);
     }
 
     [HarmonyPatch(typeof(Hud), nameof(Hud.SetupPieceInfo))]
@@ -2042,27 +2102,6 @@ internal static class ZoneBlueprintSaveToolMenu
 
             ZoneBlueprintSaveToolMarker? marker = GetMarker(piece);
             UpdateAreaDescriptionLayout(__instance, marker?.Kind);
-
-            if (piece == null || __instance.m_hoveredPiece != piece)
-            {
-                return;
-            }
-
-            if (marker == null)
-            {
-                return;
-            }
-
-            if (marker.Kind != ZoneBlueprintToolKind.Blueprint || __instance.m_pieceDescription == null)
-            {
-                return;
-            }
-
-            ZoneBlueprintStoreHoverPrompt.Show(HomesteadLocalization.Format("hs_blueprint_store_hover", GetStoreListInputLabel()));
-            if (IsStoreListClickDown())
-            {
-                TryOpenStoreListing(marker.BlueprintName);
-            }
         }
 
         private static void UpdateAreaDescriptionLayout(Hud hud, ZoneBlueprintToolKind? kind)
@@ -2132,8 +2171,7 @@ internal static class ZoneBlueprintSaveToolMenu
                 return false;
             }
 
-            if (TryHandleStoreListingIntent(marker) ||
-                marker.Kind == ZoneBlueprintToolKind.Blueprint && IsPrimaryClickDownOrHeld() && IsAnyBlueprintMenuModifierHeld())
+            if (marker.Kind == ZoneBlueprintToolKind.Blueprint && IsPrimaryClickDownOrHeld() && IsAnyBlueprintMenuModifierHeld())
             {
                 return false;
             }
@@ -2172,17 +2210,6 @@ internal static class ZoneBlueprintSaveToolMenu
 
             if (TryHandleDataFolderIntent(marker, oncePerSelection: true))
             {
-                return false;
-            }
-
-            if (TryHandleStoreListingIntent(marker))
-            {
-                if (__instance.m_placementGhost != null)
-                {
-                    Object.Destroy(__instance.m_placementGhost);
-                    __instance.m_placementGhost = null;
-                }
-
                 return false;
             }
 

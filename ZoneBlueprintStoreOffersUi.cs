@@ -15,7 +15,7 @@ namespace Homestead;
 internal static class ZoneBlueprintStoreOffersUi
 {
     private const int MaxRows = 6;
-    private const int PriceSlots = ZoneBlueprintStoreChest.MaxPriceItemTypes;
+    private const int PriceSlots = ZoneBlueprintStorePrices.MaxPriceItemTypes;
     private const float RequestTimeoutSeconds = 10f;
 
     private static GameObject? _panel;
@@ -244,8 +244,10 @@ internal static class ZoneBlueprintStoreOffersUi
         }
 
         ZoneBlueprintStoreOfferDto offer = _offers[offerIndex];
+        if (!offer.CanBuy || ZoneBlueprintStoreTrade.Busy) return;
+        string name = _listingName;
         Close();
-        ZoneBlueprintStore.RequestPreviewOffer(offer.ListingId, offer.OfferId);
+        ZoneBlueprintStoreTradeUi.OpenPurchase(offer.ListingId, offer.OfferId, name, offer.PriceItems);
     }
 
     private static void Decide(int index, string decision)

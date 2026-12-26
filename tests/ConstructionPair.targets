@@ -1,0 +1,6 @@
+<Project>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'ValheimGameTestHost'">
+    <Compile Include="$(MSBuildThisFileDirectory)ConstructionPair.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)SupportOracle.cs" />
+  </ItemGroup>
+</Project>

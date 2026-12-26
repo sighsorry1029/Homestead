@@ -22,13 +22,12 @@ public sealed partial class Probe
             prefix: new HarmonyMethod(typeof(Probe), nameof(FailChestActivityTouch)));
         try
         {
-            foreach (string prefabName in new[] { "piece_chest_wood_blueprint", "piece_chest_blueprint_store_purchase" })
+            const string prefabName = "piece_chest_wood_blueprint";
             {
                 GameObject instance = Instantiate(ZNetScene.instance.GetPrefab(prefabName), Vector3.up * 5000f, Quaternion.identity);
                 var view = instance.GetComponent<ZNetView>();
                 Container container = instance.GetComponent<Container>();
-                Type type = mod.GetType(prefabName == "piece_chest_wood_blueprint"
-                    ? "Homestead.ZoneBlueprintPlanAnchor" : "Homestead.ZoneBlueprintStoreChest", true);
+                Type type = mod.GetType("Homestead.ZoneBlueprintPlanAnchor", true);
                 var chest = (MonoBehaviour)instance.GetComponent(type);
                 chest.CancelInvoke();
                 Inventory inventory = container.GetInventory();

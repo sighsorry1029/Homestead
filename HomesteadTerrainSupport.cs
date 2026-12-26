@@ -562,7 +562,7 @@ internal static class HomesteadTerrainSupport
 
                 if (influenced)
                 {
-                    if (!ignoreWardAccess && !HasTerrainEditAccess(node, playerId))
+                    if (!ignoreWardAccess && !HasWardAccess(node, playerId))
                     {
                         HomesteadPlugin.HomesteadLogger.LogWarning("Failed to apply Homestead terrain support: ward/access blocked terrain support.");
                         onComplete(false, false);
@@ -628,7 +628,7 @@ internal static class HomesteadTerrainSupport
         return true;
     }
 
-    private static bool HasTerrainEditAccess(Vector3 point, long playerId)
+    internal static bool HasWardAccess(Vector3 point, long playerId)
     {
         List<PrivateArea> areas = PrivateArea.m_allAreas;
         for (int i = 0; i < areas.Count; i++)
@@ -1113,7 +1113,7 @@ internal static class HomesteadTerrainSupport
         return initialized;
     }
 
-    private static bool TryGetColliderLocalBounds(Collider collider, out Bounds bounds)
+    internal static bool TryGetColliderLocalBounds(Collider collider, out Bounds bounds)
     {
         switch (collider)
         {

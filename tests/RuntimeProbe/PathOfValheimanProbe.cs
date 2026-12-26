@@ -110,7 +110,7 @@ public sealed partial class Probe
             chestRegistry = (IList)TypeOf("Registry").GetField("Chests").GetValue(null);
             oldChests = chestRegistry.Cast<object>().ToArray();
             chestRegistry.Clear();
-            string[] names = { "piece_chest_wood", "piece_chest_wood_blueprint", "piece_chest_barrel_blueprint_store_price", "piece_chest_blueprint_store_purchase", "piece_chest_blackmetal_blueprint_store_payout" };
+            string[] names = { "piece_chest_wood", "piece_chest_wood_blueprint" };
             foreach (string name in names)
             {
                 Container chest = Spawn(name, center + Vector3.right * 3).GetComponent<Container>();
@@ -120,7 +120,7 @@ public sealed partial class Probe
             }
             var nearby = new List<Container>();
             Invoke("Conveniences", "Around", center, 10f, nearby);
-            Check(nearby.Count == 1 && Utils.GetPrefabName(nearby[0].gameObject) == "piece_chest_wood", "original nearby-material query excludes all four Homestead chest types");
+            Check(nearby.Count == 1 && Utils.GetPrefabName(nearby[0].gameObject) == "piece_chest_wood", "original nearby-material query excludes the Homestead construction chest");
 
             if (player)
             {

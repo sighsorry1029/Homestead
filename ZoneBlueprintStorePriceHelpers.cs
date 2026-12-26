@@ -7,6 +7,8 @@ namespace Homestead;
 
 internal static class ZoneBlueprintStorePrices
 {
+    internal const int MaxPriceItemTypes = 8;
+
     public static List<ZoneBlueprintStorePriceItem> GetListingPriceItems(ZoneBlueprintStoreListing listing)
     {
         return NormalizePriceItems(listing.PriceItems);
@@ -66,9 +68,9 @@ internal static class ZoneBlueprintStorePrices
             return false;
         }
 
-        if (normalized.Count > ZoneBlueprintStoreChest.MaxPriceItemTypes)
+        if (normalized.Count > MaxPriceItemTypes)
         {
-            reason = HomesteadLocalization.Format("hs_store_price_too_many_types", ZoneBlueprintStoreChest.MaxPriceItemTypes);
+            reason = HomesteadLocalization.Format("hs_store_price_too_many_types", MaxPriceItemTypes);
             return false;
         }
 
@@ -98,23 +100,6 @@ internal static class ZoneBlueprintStorePrices
         return Localization.instance != null ? Localization.instance.Localize(value) : value;
     }
 
-    public static string FormatBalance(int coins, IEnumerable<ZoneBlueprintStorePriceItem> items)
-    {
-        List<string> parts = [];
-        if (coins > 0)
-        {
-            parts.Add($"{coins} Coins");
-        }
-
-        List<ZoneBlueprintStorePriceItem> priceItems = NormalizePriceItems(items);
-        if (priceItems.Count > 0)
-        {
-            parts.Add(FormatPrice(priceItems));
-        }
-
-        return parts.Count == 0 ? HomesteadLocalization.Text("hs_common_empty") : string.Join(", ", parts);
-    }
-
     public static List<ZoneBlueprintStorePriceItem> CreatePayoutItems(int coins, IEnumerable<ZoneBlueprintStorePriceItem> materials)
     {
         List<ZoneBlueprintStorePriceItem> items = [];
@@ -131,59 +116,5 @@ internal static class ZoneBlueprintStorePrices
 
         items.AddRange(materials);
         return NormalizePriceItems(items);
-    }
-
-    public static string SerializePriceItems(IEnumerable<ZoneBlueprintStorePriceItem> items)
-    {
-        ZPackage package = new();
-        List<ZoneBlueprintStorePriceItem> priceItems = NormalizePriceItems(items);
-        package.Write(1);
-        package.Write(priceItems.Count);
-        foreach (ZoneBlueprintStorePriceItem item in priceItems)
-        {
-            package.Write(item.ItemName);
-            package.Write(item.PrefabName);
-            package.Write(item.DisplayName);
-            package.Write(item.Amount);
-        }
-
-        return package.GetBase64();
-    }
-
-    public static List<ZoneBlueprintStorePriceItem> DeserializePriceItems(string payload)
-    {
-        if (string.IsNullOrWhiteSpace(payload))
-        {
-            return [];
-        }
-
-        try
-        {
-            ZPackage package = new(payload);
-            int version = package.ReadInt();
-            if (version != 1)
-            {
-                return [];
-            }
-
-            int count = Mathf.Clamp(package.ReadInt(), 0, ZoneBlueprintStoreChest.MaxPriceItemTypes);
-            List<ZoneBlueprintStorePriceItem> items = new(count);
-            for (int i = 0; i < count; i++)
-            {
-                items.Add(new ZoneBlueprintStorePriceItem
-                {
-                    ItemName = package.ReadString(),
-                    PrefabName = package.ReadString(),
-                    DisplayName = package.ReadString(),
-                    Amount = package.ReadInt()
-                });
-            }
-
-            return NormalizePriceItems(items);
-        }
-        catch
-        {
-            return [];
-        }
     }
 }
