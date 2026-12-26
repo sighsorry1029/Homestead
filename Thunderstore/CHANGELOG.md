@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1
+
+- Updated the package icon.
+- Updated YamlDotNet to 18.1.2.
+
 ## 2.0.0
 
 **Before updating from 1.x**, finish pending purchases and recover items from Price Barrels, Purchase Chests and Payout Chests. Dismantle Purchase Chests to reclaim deposits. These three store containers no longer load in 2.0. Back up your world and Homestead data, then update the server and all clients together. Keep the backup for downgrades, since 1.4.1 cannot read the new store transaction format.

@@ -79,9 +79,54 @@ foreach ($name in $expectedSamples.Keys) {
 }
 Write-Output 'PASS: all four sample blueprints and serialized round trips'
 
+# The .blueprint samples use the line format. Exercise the merged YAML reader
+# separately, including a real placement transform and a literal YAML keyword.
+$yaml = $assembly.GetType('Homestead.HomesteadYaml', $true)
+$placeType = $assembly.GetType('Homestead.ZoneBlueprintPlanPlaceRequest', $true)
+$readPlace = $yaml.GetMethod('Deserialize', $staticFlags).MakeGenericMethod($placeType)
+$writePlace = $yaml.GetMethod('Serialize', $staticFlags).MakeGenericMethod($placeType)
+$placementYaml = @'
+name: "null"
+blueprintEncoding: gzip
+anchor:
+  pos: [-0.125, 2.75, 127.25]
+  rot: [0, 0.707, 0, 0.707]
+'@
+$place = $readPlace.Invoke($null, @($placementYaml))
+$place.BlueprintPayload = [byte[]](1, 2, 3)
+$body = $writePlace.Invoke($null, @($place))
+Assert-True ($body -cnotmatch 'blueprintPayload:') 'Binary blueprint data leaked into the YAML message.'
+$received = $readPlace.Invoke($null, @($body))
+Assert-True ($received.Name -ceq 'null' -and $received.Anchor.Pos[0] -eq -0.125 -and
+    $received.Anchor.Rot[1] -eq [float]0.707) 'YAML changed a placement name or transform.'
+Write-Output 'PASS: placement YAML preserves names and transforms and excludes binary data'
+
 $tempDirectory = Join-Path ([IO.Path]::GetTempPath()) ('HomesteadRegression-' + [guid]::NewGuid().ToString('N'))
 $null = [IO.Directory]::CreateDirectory($tempDirectory)
 try {
+    [string]$catalogPath = Join-Path $tempDirectory 'catalog.yml'
+    $readCatalog = $repository.GetMethod('ReadCatalogFile', $staticFlags)
+    [IO.File]::WriteAllText($catalogPath, @'
+version: 3
+balances:
+- sellerPlayerId: 910000000123456789
+  sellerName: '건축가 #1'
+  coins: 17
+reservations:
+- id: pending
+  items:
+  - prefabName: Wood
+    amount: 287
+'@)
+    $catalog = $readCatalog.Invoke($null, @($catalogPath))
+    $writeCatalog = $yaml.GetMethod('Serialize', $staticFlags).MakeGenericMethod($catalog.GetType())
+    [IO.File]::WriteAllText($catalogPath, $writeCatalog.Invoke($null, @($catalog)))
+    $saved = $readCatalog.Invoke($null, @($catalogPath))
+    Assert-True ($saved.Version -eq 3 -and $saved.Balances[0].SellerPlayerId -eq 910000000123456789 -and
+        $saved.Balances[0].SellerName -ceq '건축가 #1' -and $saved.Balances[0].Coins -eq 17 -and
+        $saved.Reservations[0].Items[0].Amount -eq 287) 'Store catalog lost a balance or reservation.'
+    Write-Output 'PASS: catalog YAML preserves player identity, balance and pending items'
+
     $blueprintType = $assembly.GetType('Homestead.ZoneBlueprintFile', $true)
     $blueprint = [Activator]::CreateInstance($blueprintType, $true)
     $blueprint.Name = 'original'
