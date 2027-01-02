@@ -359,7 +359,7 @@ hs_cfg_desc_01general_arearepaircomfortradiusscale: "안락한 상태에서 현�
 
 hs_cfg_section_02client: "02 - 인터페이스"
 hs_cfg_name_02client_hammermenuplacement: "망치 메뉴 표시 위치"
-hs_cfg_desc_02client_hammermenuplacement: "Homestead 도구와 청사진을 전용 탭 또는 범주 아래에 표시합니다. SeneaL UI의 건축 메뉴에서는 ‘범주 → 홈스테드’를 선택하세요."
+hs_cfg_desc_02client_hammermenuplacement: "Homestead 도구와 청사진을 전용 탭 또는 범주 아래에 표시합니다. SeneaL UI의 건축 메뉴가 활성화된 동안에는 저장된 설정을 유지하면서 ‘범주 → 홈스테드’에 표시합니다."
 hs_cfg_name_02client_hudcontrolshelp: "상태 HUD 조작 도움말"
 hs_cfg_desc_02client_hudcontrolshelp: "게임의 키 힌트 설정과 별개로 건축 카메라 사용 조건과 배치·격자 단축키를 표시합니다. 꺼도 수치와 범위 수리 정보는 계속 표시됩니다. 변경 즉시 적용됩니다."
 hs_cfg_name_02client_statushudxoffset: "상태 HUD 가로 위치"
@@ -494,8 +494,6 @@ hs_cfg_name_07blueprint_blueprintterrainsupportfeatherwidth: "지형 보정 경�
 hs_cfg_desc_07blueprint_blueprintterrainsupportfeatherwidth: "지면 접점 주위에서 원래 지형으로 부드럽게 이어지는 구간의 폭(m)입니다. 0이면 접점이 있는 칸만 변경합니다."
 hs_cfg_name_07blueprint_maxblueprintuploadkb: "청사진 업로드 용량 제한(KB)"
 hs_cfg_desc_07blueprint_maxblueprintuploadkb: "클라이언트가 올리는 청사진의 압축 전 텍스트 크기 상한입니다. 청사진 내용을 분석하기 전에 검사합니다."
-hs_cfg_name_07blueprint_blueprintchesttimeoutminutes: "빈 청사진 상자 정리 시간(분)"
-hs_cfg_desc_07blueprint_blueprintchesttimeoutminutes: "마지막 사용 후 이 시간이 지나면 빈 건설용 청사진 상자를 제거합니다. 0이면 자동 정리를 끕니다. 아이템이나 투입된 재료가 남은 상자는 유지합니다."
 hs_cfg_name_07blueprint_blueprintchestmapiconsize: "청사진 상자 지도 아이콘 크기"
 hs_cfg_desc_07blueprint_blueprintchestmapiconsize: "큰 지도에 표시되는 내 건설용 청사진 상자의 아이콘 크기입니다. 0이면 아이콘을 숨깁니다."
 hs_cfg_name_07blueprint_maxactiveblueprintchestspersteamid: "계정당 최대 청사진 상자 수"

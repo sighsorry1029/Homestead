@@ -332,31 +332,6 @@ internal static class ZoneMaterialEscrow
             .ToList();
     }
 
-    public static int GetInventorySignatureHash(Inventory? inventory)
-    {
-        if (inventory == null)
-        {
-            return 0;
-        }
-
-        unchecked
-        {
-            int hash = 17;
-            int count = 0;
-            foreach (ItemDrop.ItemData item in inventory.GetAllItems())
-            {
-                string name = item.m_shared?.m_name ?? "";
-                int itemHash = StringComparer.Ordinal.GetHashCode(name);
-                itemHash = (itemHash * 397) ^ item.m_stack;
-                hash += itemHash;
-                hash ^= (itemHash << 7) | (int)((uint)itemHash >> 25);
-                count++;
-            }
-
-            return (hash * 397) ^ count;
-        }
-    }
-
     public static int TakeAllowedAmount(Inventory sourceInventory, ItemDrop.ItemData item, int requestedAmount, int remaining)
     {
         if (sourceInventory == null || item == null || requestedAmount <= 0 || remaining <= 0)

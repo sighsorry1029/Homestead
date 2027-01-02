@@ -158,7 +158,6 @@ internal static class ZoneBlueprintPlanChestContainerPatch
             }
 
             anchor.BeginMaterialVisit();
-            anchor.Touch();
         }
 
         return true;

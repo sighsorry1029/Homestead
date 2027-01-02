@@ -359,7 +359,7 @@ hs_cfg_desc_01general_arearepaircomfortradiusscale: "Extra area repair radius sc
 
 hs_cfg_section_02client: "02 - Interface"
 hs_cfg_name_02client_hammermenuplacement: "Hammer Menu Placement"
-hs_cfg_desc_02client_hammermenuplacement: "Show Homestead tools and blueprints in a dedicated hammer tab or in Categories > Homestead. Choose CategoryFilter for SeneaL UI's building menu."
+hs_cfg_desc_02client_hammermenuplacement: "Show Homestead tools and blueprints in a dedicated hammer tab or in Categories > Homestead. SeneaL UI's build menu always uses Categories > Homestead without changing your preference."
 hs_cfg_name_02client_hudcontrolshelp: "HUD Controls Help"
 hs_cfg_desc_02client_hudcontrolshelp: "Show Build Camera conditions and available placement/grid shortcuts in the unified status HUD, independently of key hints. This single toggle controls the help lines; numeric status and area repair information remain visible. Client-only; changes apply immediately."
 hs_cfg_name_02client_statushudxoffset: "Status HUD X Offset"
@@ -494,8 +494,6 @@ hs_cfg_name_07blueprint_blueprintterrainsupportfeatherwidth: "Blueprint Terrain 
 hs_cfg_desc_07blueprint_blueprintterrainsupportfeatherwidth: "Meters around blueprint terrain support contact footprints that blend back to native terrain. Set to 0 to only change exact contact cells."
 hs_cfg_name_07blueprint_maxblueprintuploadkb: "Max Blueprint Upload KB"
 hs_cfg_desc_07blueprint_maxblueprintuploadkb: "Server-synced maximum uncompressed blueprint text size for a client blueprint upload. This is checked before blueprint parsing."
-hs_cfg_name_07blueprint_blueprintchesttimeoutminutes: "Blueprint Chest Timeout Minutes"
-hs_cfg_desc_07blueprint_blueprintchesttimeoutminutes: "Minutes since last interaction before empty Homestead construction chests are removed. Set to 0 to disable automatic chest cleanup. A chest is kept while it has items or deposited materials."
 hs_cfg_name_07blueprint_blueprintchestmapiconsize: "Blueprint Chest Map Icon Size"
 hs_cfg_desc_07blueprint_blueprintchestmapiconsize: "Client-only icon size for your Homestead construction chests on the large map. Set to 0 to hide these map icons."
 hs_cfg_name_07blueprint_maxactiveblueprintchestspersteamid: "Max Active Blueprint Chests Per SteamID"

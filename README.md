@@ -77,7 +77,7 @@ Edit `BepInEx/config/sighsorry.Homestead.cfg`.
 
 ## Compatibility
 
-- **SeneaL UI** — Set **Hammer Menu Placement** to **Category Filter**, then open **Categories → Homestead**.
+- **SeneaL UI** — Its build menu automatically shows your tools and blueprints under **Categories → Homestead**.
 - **InventorySlots** — Its container preview replaces the material icons while visible.
 - **CraftFrom** or **AzuCraftyBoxes** — `Alt + E` can also collect from nearby containers you can access.
 

@@ -34,8 +34,7 @@ internal sealed partial class ZoneBlueprintPlanAnchor
                 !container.TryGetComponent(out ZoneBlueprintPlanAnchor anchor) ||
                 anchor._plan == null || anchor._planMismatch || !anchor._nview || !anchor._nview!.IsValid()) return;
 
-            // Hud.Update can run before InventoryGui.Update. Avoid reactivating the HUD between preview frames.
-            if (anchor._inventoryPreviewFrame >= Time.frameCount - 1) return;
+            if (anchor.ShouldDeferMaterialHover()) return;
 
             var label = __instance.m_hoverName;
             if (!label || !label.isActiveAndEnabled || string.IsNullOrEmpty(label.text) ||

@@ -6,6 +6,7 @@ namespace Homestead;
 internal static class ZoneBlueprintStoreMaintenance
 {
     private const float OrphanDraftSweepInterval = 300f;
+    private static readonly TimeSpan OrphanDraftGrace = TimeSpan.FromMinutes(30);
     private static float _nextOrphanDraftSweep;
 
     public static void ResetForWorldSession()
@@ -26,18 +27,6 @@ internal static class ZoneBlueprintStoreMaintenance
         }
 
         _nextOrphanDraftSweep = Time.time + OrphanDraftSweepInterval;
-        TimeSpan grace = GetOrphanDraftGraceTime();
-        if (grace <= TimeSpan.Zero)
-        {
-            return;
-        }
-
-        ZoneBlueprintStoreDraftRepository.SweepOrphanDrafts(grace);
-    }
-
-    private static TimeSpan GetOrphanDraftGraceTime()
-    {
-        int timeout = BlueprintConfig.ChestTimeoutMinutes;
-        return timeout <= 0 ? TimeSpan.Zero : TimeSpan.FromMinutes(timeout);
+        ZoneBlueprintStoreDraftRepository.SweepOrphanDrafts(OrphanDraftGrace);
     }
 }

@@ -41,7 +41,7 @@ public sealed partial class Probe
             var titles = groups.Select(g => (string)Field(g, "Name")).ToArray();
             var rows = groups.Select(g => Items(g, "Settings")).ToArray();
             Check(titles.Select(t => t.Split(' ')[0]).SequenceEqual(new[] { "01", "02", "03", "04", "05", "06", "07", "08", "99" }) &&
-                  titles[1] == interfaceTitle && rows.Select(r => r.Length).SequenceEqual(new[] { 2, 5, 8, 15, 15, 13, 12, 5, 2 }),
+                  titles[1] == interfaceTitle && rows.Select(r => r.Length).SequenceEqual(new[] { 2, 5, 8, 15, 15, 13, 11, 5, 2 }),
                 $"ConfigManager section order and visible counts for {interfaceTitle}");
             for (int i = 0; i < rows.Length; i++)
             {

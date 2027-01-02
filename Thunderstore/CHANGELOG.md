@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.2
+
+- SeneaL UI's build menu now shows Homestead tools and blueprints under **Categories → Homestead** automatically. Turning off that menu restores your saved **Hammer Menu Placement**.
+- Fixed a brief flash of Homestead material icons before the InventorySlots container preview appeared.
+- Removed **Blueprint Chest Timeout Minutes**. Empty Blueprint Chests no longer expire and still count toward your active chest limit. Dismantle unused chests to free up slots.
+- The Blueprint Store now cleans up unreferenced draft files after 30 minutes, even if the old chest timeout was set to zero.
+
 ## 2.0.1
 
 - Updated the package icon.

@@ -305,7 +305,6 @@ internal sealed partial class ZoneBlueprintPlanAnchor
         if (total > 0)
         {
             _lastReadySignature = null;
-            Touch();
             BlueprintInventoryGui.Refresh(gui);
             player.Message(MessageHud.MessageType.TopLeft, HomesteadLocalization.Format("hs_blueprint_material_withdrawn", total));
         }

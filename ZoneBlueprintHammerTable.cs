@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using BepInEx.Bootstrap;
 using HarmonyLib;
 using TMPro;
 using UnityEngine;
@@ -18,12 +19,48 @@ internal static class ZoneBlueprintHammerTable
     // Native usage IDs are array indices. Keep the virtual row outside those and the built-in -1/-10 actions.
     private const int HomesteadTagId = -0x48534D;
     private static BuildUi? _buildUi;
+    private static Func<bool>? _seneaLBuildMenuActive;
     private static readonly AccessTools.FieldRef<Player, GameObject> PlacementGhost = AccessTools.FieldRefAccess<Player, GameObject>("m_placementGhost");
+
+    // Bind after plugin startup, once per BuildUi. SeneaL checks this same live flag in its BuildUi patches.
+    private static void BindSeneaLBuildMenu()
+    {
+        _seneaLBuildMenuActive = null;
+        if (!Chainloader.PluginInfos.TryGetValue("seneaL.valheim.ui", out var plugin) || !plugin?.Instance) return;
+        try
+        {
+            var prefs = plugin.Instance.GetType().Assembly.GetType("SeneaLUI.Core.Prefs");
+            var menu = prefs?.GetField("BuildMenu", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
+            var getter = menu?.GetType().GetProperty("Active", BindingFlags.Public | BindingFlags.Instance)?.GetMethod;
+            if (getter == null || getter.ReturnType != typeof(bool) || getter.GetParameters().Length != 0)
+                throw new MissingMemberException("SeneaLUI.Core.Prefs.BuildMenu.Active");
+            _seneaLBuildMenuActive = (Func<bool>)getter.CreateDelegate(typeof(Func<bool>), menu);
+        }
+        catch (Exception ex)
+        {
+            HomesteadPlugin.HomesteadLogger.LogWarning($"Cannot detect SeneaL build menu. Using Hammer Menu Placement. {ex.Message}");
+        }
+    }
+
+    private static bool UseHammerCategory
+    {
+        get
+        {
+            if (ClientConfig.PreferHammerCategory) return true;
+            try { return _seneaLBuildMenuActive?.Invoke() == true; }
+            catch (Exception ex)
+            {
+                _seneaLBuildMenuActive = null;
+                HomesteadPlugin.HomesteadLogger.LogWarning($"SeneaL build menu check failed. Using Hammer Menu Placement. {ex.Message}");
+                return false;
+            }
+        }
+    }
 
     internal static void UpdateAccess()
     {
         bool allowed = GeneralConfig.CanUseTab;
-        bool useCategory = ClientConfig.UseHammerCategory;
+        bool useCategory = UseHammerCategory;
         if (_lastAccess == allowed && _lastUseCategory == useCategory) return;
         _lastUseCategory = useCategory;
         _lastAccess = allowed;
@@ -74,7 +111,7 @@ internal static class ZoneBlueprintHammerTable
         public void UpdateAvailableTags(PieceTable pieceTable) { }
         public void GetAvailablePiecesWithTag(int tagId, PieceTable table, IList<Piece> result)
         {
-            if (!ClientConfig.UseHammerCategory) AddHomesteadPieces(table, result);
+            if (!UseHammerCategory) AddHomesteadPieces(table, result);
         }
     }
 
@@ -93,7 +130,7 @@ internal static class ZoneBlueprintHammerTable
         [HarmonyPostfix, HarmonyPatch(nameof(ByUsagePieceList.UpdateAvailableTags)), HarmonyAfter("com.jotunn.jotunn")]
         private static void AddRow(PieceTable pieceTable, List<int> ___m_availableTags)
         {
-            if (ClientConfig.UseHammerCategory && GeneralConfig.CanUseTab && pieceTable && LooksLike(pieceTable) &&
+            if (UseHammerCategory && GeneralConfig.CanUseTab && pieceTable && LooksLike(pieceTable) &&
                 !___m_availableTags.Contains(HomesteadTagId))
                 ___m_availableTags.Add(HomesteadTagId);
         }
@@ -118,7 +155,7 @@ internal static class ZoneBlueprintHammerTable
         private static bool GetRowPieces(int tagId, PieceTable pieceTable, IList<Piece> resultOut)
         {
             if (tagId != HomesteadTagId) return true;
-            if (ClientConfig.UseHammerCategory) AddHomesteadPieces(pieceTable, resultOut);
+            if (UseHammerCategory) AddHomesteadPieces(pieceTable, resultOut);
             return false;
         }
     }
@@ -243,7 +280,7 @@ internal static class ZoneBlueprintHammerTable
         {
             list = CurrentList(ui);
             if (!GeneralConfig.CanUseTab || !ui.isActiveAndEnabled || (uint)list >= (uint)Lists(ui).Count) return false;
-            if (!ClientConfig.UseHammerCategory) return Lists(ui)[list] is HomesteadPieceList;
+            if (!UseHammerCategory) return Lists(ui)[list] is HomesteadPieceList;
             // DataForge assigns its own row IDs, including the Homestead category.
             if (list != 0) return false;
             foreach (var row in Rows(ui))
@@ -254,10 +291,10 @@ internal static class ZoneBlueprintHammerTable
         internal static bool SelectHomestead(BuildUi ui)
         {
             if (!string.IsNullOrEmpty(Search(ui).text)) Search(ui).text = "";
-            _sellList = ClientConfig.UseHammerCategory ? 0 : Lists(ui).FindIndex(list => list is HomesteadPieceList);
+            _sellList = UseHammerCategory ? 0 : Lists(ui).FindIndex(list => list is HomesteadPieceList);
             if (_sellList < 0) return false;
             ui.SelectPieceList(_sellList);
-            if (ClientConfig.UseHammerCategory)
+            if (UseHammerCategory)
             {
                 // Use the actual row: a layout mod may remap the tag ID.
                 BuildUiTagButton row = Rows(ui).FirstOrDefault(r => r && r.m_displayName == "$hs_hammer_category");
@@ -269,7 +306,7 @@ internal static class ZoneBlueprintHammerTable
         }
 
         internal static bool InSellingCategory(BuildUi ui) =>
-            CurrentList(ui) == _sellList && (ClientConfig.UseHammerCategory
+            CurrentList(ui) == _sellList && (UseHammerCategory
                 ? _sellList == 0 && CurrentTag(ui) == _sellTag
                 : Lists(ui)[_sellList] is HomesteadPieceList);
 
@@ -299,6 +336,7 @@ internal static class ZoneBlueprintHammerTable
         private static void Postfix(BuildUi __instance)
         {
             _buildUi = __instance;
+            BindSeneaLBuildMenu();
             List<IPieceList> lists = Lists(__instance);
             if (lists.Any(list => list is HomesteadPieceList)) return;
             List<Button> buttons = Buttons(__instance);
@@ -328,7 +366,7 @@ internal static class ZoneBlueprintHammerTable
         internal static void RefreshAccess(BuildUi __instance, bool refreshCategories = false)
         {
             PieceTable? table = Player.m_localPlayer?.GetBuildTool();
-            bool showTab = GeneralConfig.CanUseTab && !ClientConfig.UseHammerCategory && table && LooksLike(table);
+            bool showTab = GeneralConfig.CanUseTab && !UseHammerCategory && table && LooksLike(table);
             int index = Lists(__instance).FindIndex(list => list is HomesteadPieceList);
             if (index < 0) return;
             Button button = Buttons(__instance)[index];

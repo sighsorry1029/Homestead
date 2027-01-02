@@ -28,7 +28,6 @@ internal sealed partial class ZoneBlueprintPlanAnchor : MonoBehaviour
     private bool _boardLit;
     private float _nextDepositEffect;
     private bool _depositedDuringVisit;
-    private const float CleanupCheckInterval = 30f;
     private const float FailedPlanReloadRetryInterval = 5f;
     private const float FailedPlanWarningInterval = 60f;
     private static int _lastConfirmInputFrame = -1;
@@ -63,8 +62,6 @@ internal sealed partial class ZoneBlueprintPlanAnchor : MonoBehaviour
     private string _failedBlueprintName = "";
     private string _lastPlanLoadFailure = "";
     private string _requestedServerPreviewName = "";
-    private int? _lastInventorySignatureHash;
-    private float _nextCleanupCheck;
     private float _nextFailedPlanReloadAt;
     private float _nextFailedPlanWarningAt;
 
@@ -103,14 +100,15 @@ internal sealed partial class ZoneBlueprintPlanAnchor : MonoBehaviour
         ActiveAnchors.Add(this);
         _nview = GetComponent<ZNetView>();
         _container = GetComponent<Container>();
-        ZoneBlueprintChestLifecycle.RegisterTouchRpc(_nview, _container);
+        // Older peers can still send this notification. It no longer writes a timestamp.
+        if (_nview != null) _nview.Register<long>("HS_BlueprintChestTouch", static (_, _) => { });
         _wearNTear = GetComponent<WearNTear>();
         if (_wearNTear != null)
         {
             _wearNTear.m_onDestroyed += OnDestroyed;
         }
 
-        ZoneBlueprintChestZdoRegistry.Refresh(_nview != null && _nview.IsValid() ? _nview.GetZDO() : null);
+        ZoneBlueprintChestLifecycle.Initialize(_nview != null && _nview.IsValid() ? _nview.GetZDO() : null);
         InvokeRepeating(nameof(Tick), 0.5f, 0.5f);
     }
 
@@ -295,7 +293,6 @@ internal sealed partial class ZoneBlueprintPlanAnchor : MonoBehaviour
                 yield break;
             }
             if (_container != null) LoadContainer(_container);
-            Touch();
             string name = GetBlueprintName();
             if (!ReloadPlan() || _blueprint == null || !TryGetAnchorTransform(out Vector3 anchor, out Quaternion rotation))
             {
@@ -402,58 +399,9 @@ internal sealed partial class ZoneBlueprintPlanAnchor : MonoBehaviour
         if (_nview.IsOwner() && !_confirmInProgress)
         {
             AbsorbContainerMaterials();
-            TouchWhenInventoryChanged();
-            CheckAutoCleanup();
         }
 
         UpdatePreview();
-    }
-
-    public void Touch()
-    {
-        ZoneBlueprintChestLifecycle.Touch(_nview);
-    }
-
-    private void TouchWhenInventoryChanged()
-    {
-        if (ZoneBlueprintChestLifecycle.ObserveInventoryChange(_container?.m_inventory, ref _lastInventorySignatureHash))
-        {
-            Touch();
-        }
-    }
-
-    private void CheckAutoCleanup()
-    {
-        if (Time.time < _nextCleanupCheck)
-        {
-            return;
-        }
-
-        _nextCleanupCheck = Time.time + CleanupCheckInterval;
-        ZDO? zdo = _nview?.GetZDO();
-        if (!ZoneBlueprintChestLifecycle.IsExpired(zdo, BlueprintConfig.ChestTimeoutMinutes) ||
-            HasRetainedMaterials())
-        {
-            return;
-        }
-
-        _nview?.Destroy();
-    }
-
-    private bool HasRetainedMaterials()
-    {
-        if (_nview?.GetZDO()?.GetInt(RevisionKey) > 0 || _nview?.GetZDO()?.GetInt(BuiltCountKey) > 0 || _confirmInProgress) return true;
-        if ((_container?.m_inventory?.NrOfItems() ?? 0) > 0)
-        {
-            return true;
-        }
-
-        if (GetDepositedTotal() > 0)
-        {
-            return true;
-        }
-
-        return ReadRefundMaterials().Any(material => material.Amount > 0);
     }
 
     private bool ReloadPlan(bool force = false)
@@ -618,7 +566,6 @@ internal sealed partial class ZoneBlueprintPlanAnchor : MonoBehaviour
         {
             _container.Save();
             _lastReadySignature = null;
-            Touch();
             OnMaterialsDeposited(result.Accepted);
         }
     }
@@ -632,7 +579,6 @@ internal sealed partial class ZoneBlueprintPlanAnchor : MonoBehaviour
         {
             _container?.Save();
             _lastReadySignature = null;
-            Touch();
             OnMaterialsDeposited(accepted);
             if (message && Player.m_localPlayer != null && accepted < requestedAmount)
             {
@@ -664,7 +610,6 @@ internal sealed partial class ZoneBlueprintPlanAnchor : MonoBehaviour
         {
             _container?.Save();
             _lastReadySignature = null;
-            Touch();
             OnMaterialsDeposited(accepted);
             player.Message(MessageHud.MessageType.Center, HomesteadLocalization.Format("hs_blueprint_accepted_materials", accepted));
             return true;
@@ -685,7 +630,6 @@ internal sealed partial class ZoneBlueprintPlanAnchor : MonoBehaviour
 
         _container?.Save();
         _lastReadySignature = null;
-        Touch();
         OnMaterialsDeposited(total);
         player.Message(MessageHud.MessageType.TopLeft,
             HomesteadLocalization.Format("hs_blueprint_pulled_materials", total, playerAccepted, containerAccepted));
@@ -704,15 +648,13 @@ internal sealed partial class ZoneBlueprintPlanAnchor : MonoBehaviour
                 session.AcceptAllNeeded(_container.GetInventory(), item => !CraftFromCompat.IsPlainItem(item), exactPrefabs: true);
                 return session.AcceptPulledByPrefab(amounts);
             },
-            () => { _lastReadySignature = null; _lastInventorySignatureHash = null; },
+            () => _lastReadySignature = null,
             (amount, status) =>
             {
                 bool success = CraftFromCompat.Succeeded(status);
                 if (success)
                 {
                     _lastReadySignature = null;
-                    _lastInventorySignatureHash = null;
-                    Touch();
                     if (amount > 0)
                     {
                         OnMaterialsDeposited(amount);

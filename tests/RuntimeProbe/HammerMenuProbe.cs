@@ -105,6 +105,10 @@ public sealed partial class Probe
         }
         void SetPlacement(string name) => placement.BoxedValue = Enum.Parse(placement.SettingType, name);
 
+        var seneaLMenu = combined
+            ? (ConfigEntry<bool>)BepInEx.Bootstrap.Chainloader.PluginInfos["seneaL.valheim.ui"].Instance.Config["Elements", "BuildMenu"]
+            : null;
+        bool originalMenu = seneaLMenu?.Value ?? false;
         var body = player.GetComponent<Rigidbody>();
         var originalConstraints = body.constraints;
         try
@@ -113,6 +117,14 @@ public sealed partial class Probe
             body.constraints |= RigidbodyConstraints.FreezePosition;
             Check(placement.DefaultValue.ToString() == "DedicatedTab", "dedicated tab is the client default");
             SetPlacement("DedicatedTab");
+            if (combined)
+            {
+                ui.SelectPieceList(0);
+                Check(originalMenu && !tabs[top].gameObject.activeSelf && Row() && placement.BoxedValue.ToString() == "DedicatedTab",
+                    "SeneaL uses Categories on first open without overwriting DedicatedTab");
+                seneaLMenu.Value = false;
+            }
+            yield return null;
             yield return null;
             ui.SelectPieceList(0);
             Check(top >= 0 && tabs[top].gameObject.activeSelf && !Row(), "default has a dedicated tab and no Homestead category");
@@ -191,7 +203,8 @@ public sealed partial class Probe
                 yield return null;
                 Check(!GameObject.Find("HomesteadDragIcon") && !GameObject.Find("HomesteadInsertion"), "drag visuals removed");
             }
-            SetPlacement("CategoryFilter");
+            if (combined) seneaLMenu.Value = true;
+            else SetPlacement("CategoryFilter");
             for (int i = 0; i < 25; i++) yield return null;
             Check(!tabs[top].gameObject.activeSelf && !handler.m_tabs[top].m_button && Row(),
                 "live switch from dedicated tab to Categories creates one row and removes tab from navigation");
@@ -210,6 +223,7 @@ public sealed partial class Probe
             Check(sawWall, "regular wood wall remains in its own category");
             if (combined)
             {
+                Check(placement.BoxedValue.ToString() == "DedicatedTab", "SeneaL live override keeps the saved hammer preference");
                 Type type = AccessTools.TypeByName("SeneaLUI.Hud.BuildMenuView");
                 object view = type.GetField("_instance", Any).GetValue(null);
                 object Field(object obj, string name) => obj.GetType().GetField(name, Any).GetValue(obj);
@@ -338,7 +352,8 @@ public sealed partial class Probe
             ui.SelectPieceList(0);
             select.Invoke(ui, new object[] { Row().m_tagId });
             CheckTabAccess(ui, top, id);
-            SetPlacement("DedicatedTab");
+            if (combined) seneaLMenu.Value = false;
+            else SetPlacement("DedicatedTab");
             yield return null;
             yield return null;
             Check(tabs[top].gameObject.activeSelf && !Row() &&
@@ -365,6 +380,7 @@ public sealed partial class Probe
         finally
         {
             if (body) body.constraints = originalConstraints;
+            if (combined) seneaLMenu.Value = originalMenu;
             SetPlacement("DedicatedTab");
         }
     }

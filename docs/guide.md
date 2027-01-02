@@ -57,12 +57,12 @@ Use the same Homestead version on every client and the host or dedicated server.
 
 - **Homestead Tab Access** controls who sees the hammer tools. Existing chests remain usable.
 - **Area Save Creator Mode** allows all creators by default. Restrict it to your own pieces or include pieces without a creator. This setting leaves Area Dismantle permissions unchanged.
-- **Blueprint Chest Timeout Minutes** defaults to 30. Empty, unstarted chests can expire after that many minutes of inactivity. Set it to `0` to keep them.
+- **Max Active Blueprint Chests Per SteamID** defaults to 5. Empty chests stay in the world and count toward the limit until you finish the build or dismantle the chest.
 - **Terrain Support** is off by default. Restoring saved ground heights can overwrite terrain edits near the foundation. Back up your world before enabling it.
 
 ## Compatibility
 
-- **SeneaL UI** — In Config Manager, choose **02 - Interface → Hammer Menu Placement → Category Filter**. Open **Categories → Homestead**. The dedicated tab remains the default.
+- **SeneaL UI** — Open **Categories → Homestead** in its build menu. When you turn off the SeneaL build menu, your saved **Hammer Menu Placement** takes effect again.
 - **InventorySlots** — Its container preview takes priority while visible. Otherwise Homestead displays missing materials.
 - **CraftFrom / AzuCraftyBoxes** — `Alt + E` can collect missing materials from accessible nearby containers. CraftFrom takes priority when both are installed.
 - **Clan** — With Clan on both client and server, restricted Area Save modes include current leaders, officers and members of your primary clan, even when the creator is offline. Guests are excluded.

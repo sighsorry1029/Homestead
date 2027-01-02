@@ -74,7 +74,7 @@ internal static class ClientConfig
         [ConfigChoice("Category Filter")] CategoryFilter
     }
     private static ConfigEntry<HammerMenuPlacement> _hammerMenuPlacement = null!;
-    internal static bool UseHammerCategory => _hammerMenuPlacement.Value == HammerMenuPlacement.CategoryFilter;
+    internal static bool PreferHammerCategory => _hammerMenuPlacement.Value == HammerMenuPlacement.CategoryFilter;
     private static ConfigEntry<HomesteadPlugin.Toggle> _hudControlsHelp = null!;
     private static ConfigEntry<float> _statusHudX = null!;
     private static ConfigEntry<float> _statusHudY = null!;
@@ -88,7 +88,7 @@ internal static class ClientConfig
     {
         _hammerMenuPlacement = plugin.config(
             "02 - Client", "Hammer Menu Placement", HammerMenuPlacement.DedicatedTab,
-            "Show Homestead tools and blueprints in a dedicated hammer tab or in Categories > Homestead. Choose CategoryFilter for SeneaL UI's building menu.",
+            "Show Homestead tools and blueprints in a dedicated hammer tab or in Categories > Homestead. SeneaL UI's build menu always uses Categories > Homestead without changing your preference.",
             order: 1000,
             synchronizedSetting: false);
         _hudControlsHelp = plugin.config(
@@ -167,7 +167,6 @@ internal static class BlueprintConfig
     private static ConfigEntry<int> _storeListingDays = null!;
     private static ConfigEntry<int> _storeAutoDelistMaxPurchases = null!;
     private static ConfigEntry<int> _storeMaxListingsPerSteamId = null!;
-    private static ConfigEntry<int> _chestTimeoutMinutes = null!;
     private static ConfigEntry<int> _chestMapIconSize = null!;
     private static ConfigEntry<int> _maxActiveChestsPerPlayer = null!;
     private static ConfigEntry<float> _storeLargePanelX = null!;
@@ -209,7 +208,6 @@ internal static class BlueprintConfig
     public static int StoreAutoDelistMaxPurchases => Mathf.Clamp(_storeAutoDelistMaxPurchases.Value, 0, 100000);
     public static int StoreMaxListingsPerSteamId => Mathf.Clamp(_storeMaxListingsPerSteamId.Value, 1, 200);
     public static BlueprintStoreSettings StoreSettings => new(StoreListingDays, StoreAutoDelistMaxPurchases, StoreMaxListingsPerSteamId);
-    public static int ChestTimeoutMinutes => Mathf.Clamp(_chestTimeoutMinutes.Value, 0, 60);
     public static int ChestMapIconSize => Mathf.Clamp(_chestMapIconSize.Value, 0, 10);
     public static int MaxActiveChestsPerPlayer => Mathf.Clamp(_maxActiveChestsPerPlayer.Value, 0, 50);
     public static float StoreLargePanelScale => FixedStorePanelScale;
@@ -414,14 +412,6 @@ internal static class BlueprintConfig
                 "Server-synced maximum active blueprint store listings allowed for one SteamID/platform identity.",
                 new AcceptableValueRange<int>(1, 200),
                 new ConfigurationManagerAttributes { Order = 1000 }));
-        _chestTimeoutMinutes = plugin.config(
-            "07 - Blueprint",
-            "Blueprint Chest Timeout Minutes",
-            30,
-            new ConfigDescription(
-                "Minutes since last interaction before empty Homestead construction chests are removed. Set to 0 to disable automatic chest cleanup. A chest is kept while it has items or deposited materials.",
-                new AcceptableValueRange<int>(0, 60),
-                new ConfigurationManagerAttributes { Order = 960 }));
         _chestMapIconSize = plugin.config(
             "07 - Blueprint",
             "Blueprint Chest Map Icon Size",
